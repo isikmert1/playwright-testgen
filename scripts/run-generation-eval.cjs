@@ -321,6 +321,14 @@ async function collectCandidate(definition, signal, options = {}) {
 }
 
 async function main() {
+  const args = process.argv.slice(2);
+  if (args.length > 0) {
+    const help = args.length === 1 && args[0] === '--help';
+    const output = help ? process.stdout : process.stderr;
+    output.write('Usage: npm run eval:generation (no options)\n');
+    process.exitCode = help ? 0 : 1;
+    return;
+  }
   const lifecycle = lifecycleCancellation();
   try {
     const result = await collectCandidate(readJson(casePath), lifecycle.signal);

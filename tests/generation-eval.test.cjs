@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const {
   existsSync,
@@ -32,6 +33,25 @@ function freshModule(t, filename) {
   });
   return require(resolved);
 }
+
+test('generation help and unsupported flags stop before creating a trial', () => {
+  const script = require.resolve('../scripts/run-generation-eval.cjs');
+  for (const [args, status] of [
+    [['--help'], 0],
+    [['--max-budget-usd', '0.25'], 1],
+  ]) {
+    const result = spawnSync(
+      process.execPath,
+      ['--permission', '--allow-fs-read=*', script, ...args],
+      { encoding: 'utf8' },
+    );
+    assert.equal(result.status, status);
+    assert.match(
+      result.stdout + result.stderr,
+      /Usage: npm run eval:generation/u,
+    );
+  }
+});
 
 test('cancelled startup rejects late readiness and handles late spawn errors', async (t) => {
   const child = new EventEmitter();
