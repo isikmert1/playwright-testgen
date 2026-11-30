@@ -13,7 +13,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const test = require('node:test');
-const { parse } = require('shell-quote');
+const parse = require('../vendor/shell-quote/parse');
 const { validateCommand } = require('../hooks/validate-command.cjs');
 
 const repositoryRoot = path.resolve(__dirname, '..');

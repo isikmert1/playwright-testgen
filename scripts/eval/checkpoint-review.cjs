@@ -1,7 +1,7 @@
 const { createHash } = require('node:crypto');
 const path = require('node:path');
 const { parse } = require('espree');
-const { parse: parseShell } = require('shell-quote');
+const parseShell = require('../../vendor/shell-quote/parse');
 const { authorExecutionAttempts } = require('./agent-evidence.cjs');
 
 function sha256(value) {
