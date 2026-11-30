@@ -159,7 +159,7 @@ test('binds a hoisted runtime to the selected package and config', () => {
     mkdirSync(packageDirectory, { recursive: true });
     writeJson(path.join(packageDirectory, 'package.json'), { private: true });
     writeFileSync(
-      path.join(packageDirectory, 'playwright.config.ts'),
+      path.join(packageDirectory, 'e2e.config.ts'),
       'export default {};\n',
     );
 
@@ -167,7 +167,7 @@ test('binds a hoisted runtime to the selected package and config', () => {
       '--package',
       'apps/web',
       '--config',
-      'apps/web/playwright.config.ts',
+      'apps/web/e2e.config.ts',
     ]);
 
     assert.equal(result.status, 0, result.stderr);
@@ -176,8 +176,8 @@ test('binds a hoisted runtime to the selected package and config', () => {
       package: 'apps/web',
       package_directory: packageDirectory.replaceAll('\\', '/'),
       config_mode: 'config',
-      config: 'apps/web/playwright.config.ts',
-      runner_config: 'playwright.config.ts',
+      config: 'apps/web/e2e.config.ts',
+      runner_config: 'e2e.config.ts',
     });
   });
 });
@@ -206,26 +206,30 @@ test('rejects configless preflight when the selected package has a default confi
   });
 });
 
-test('rejects a selected package config from a sibling package', () => {
+test('rejects sibling, excluded, and unrelated configs for a selected package', () => {
   withRepository({}, ({ cli, repository }) => {
     mkdirSync(path.join(repository, 'apps', 'web'), { recursive: true });
-    mkdirSync(path.join(repository, 'apps', 'other'), { recursive: true });
     writeJson(path.join(repository, 'apps', 'web', 'package.json'), {
       private: true,
     });
-    writeFileSync(
-      path.join(repository, 'apps', 'other', 'playwright.config.ts'),
-      'export default {};\n',
-    );
-    const result = runPreflight(repository, cli, [
-      '--package',
-      'apps/web',
-      '--config',
-      'apps/other/playwright.config.ts',
-    ]);
-
-    assert.equal(result.status, 1);
-    assert.equal(result.report.error, 'config-selection-invalid');
+    for (const config of [
+      'apps/other/e2e.config.ts',
+      'apps/web/.auth/e2e.config.ts',
+      'apps/web/eslint.config.js',
+      'apps/web/e2e.config.json',
+    ]) {
+      const filename = path.join(repository, config);
+      mkdirSync(path.dirname(filename), { recursive: true });
+      writeFileSync(filename, 'export default {};\n');
+      const result = runPreflight(repository, cli, [
+        '--package',
+        'apps/web',
+        '--config',
+        config,
+      ]);
+      assert.equal(result.status, 1, config);
+      assert.equal(result.report.error, 'config-selection-invalid', config);
+    }
   });
 });
 

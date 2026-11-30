@@ -273,12 +273,6 @@ function runtimePreflight(options) {
       options.selectedConfig,
       'config-selection-invalid',
     );
-    try {
-      if (!lstatSync(selectedConfig).isFile()) fail('config-selection-invalid');
-    } catch (caught) {
-      if (caught instanceof PreflightError) throw caught;
-      fail('config-selection-invalid');
-    }
   }
   const requireFromRepository = createRequire(manifest);
   const playwright = readPackage(

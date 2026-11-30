@@ -17,10 +17,15 @@ node "$PLAYWRIGHT_TESTGEN_ROOT/scripts/profile-repo.cjs" --repo .
 
 If package or config selection is ambiguous, show the candidates and ask. Run
 the profiler again with one `--package <repo-relative-package>` and either one
-`--config <repo-relative-config>` or explicit `--configless`. Configless is a
-real selection only when the selected package has no discoverable default
-Playwright config; otherwise select that config explicitly. Do not import config, run package
-scripts, launch browsers, or read credentials during profiling.
+`--config <repo-relative-config>` or explicit `--configless`. Discovery lists
+default `playwright.config.*` names. Pass the repository-relative path for a
+custom config, including a Git-ignored local config. Supported JavaScript and
+TypeScript filenames start with `playwright` or `e2e` and contain a `config`
+segment separated by dots, hyphens, or underscores. Examples include
+`playwright.config.ci.ts`, `playwright-ct.config.ts`, and `e2e.config.ts`.
+Use configless mode only when the selected package has no discoverable default
+Playwright config. Do not import config, run package scripts, launch browsers,
+or read credentials during profiling.
 Continue with exactly one selected package and one selected config or configless
 mode.
 

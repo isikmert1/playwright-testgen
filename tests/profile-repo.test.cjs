@@ -106,6 +106,8 @@ test('requires explicit package and config selection when either is ambiguous', 
       }),
       'apps/one/playwright.config.ts': 'export default {};\n',
       'apps/one/playwright.config.mts': 'export default {};\n',
+      'apps/one/playwright-ct.config.ts':
+        "export default { use: { testIdAttribute: 'data-testid' } };\n",
       'apps/one/src/page.tsx': '<div data-testid="one" />\n',
       'apps/two/src/page.vue': '<div data-cy="two" />\n',
     },
@@ -131,11 +133,15 @@ test('requires explicit package and config selection when either is ambiguous', 
         '--package',
         'apps/one',
         '--config',
-        'apps/one/playwright.config.ts',
+        'apps/one/playwright-ct.config.ts',
       );
       assert.equal(selected.selection.status, 'selected');
       assert.equal(selected.selection.package, 'apps/one');
-      assert.equal(selected.selection.config, 'apps/one/playwright.config.ts');
+      assert.equal(
+        selected.selection.config,
+        'apps/one/playwright-ct.config.ts',
+      );
+      assert.equal(selected.facts.test_id.config_attribute, 'data-testid');
       assert.equal(selected.facts.test_id.attribute, 'data-testid');
       assert.ok(
         selected.facts.frameworks.some((item) => item.name === 'react'),

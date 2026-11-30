@@ -73,8 +73,13 @@ function withRepository(files, callback) {
   }
 }
 
-test('publishes one ignored profile atomically and validates freshness', () => {
-  withRepository({}, (root) => {
+test('publishes a profile and detects edits to its explicitly selected Git-ignored config', () => {
+  const config = 'playwright.config.ci.ts';
+  const files = {
+    [config]: 'export default {};\n',
+    '.gitignore': `${profilePath}\n${config}\n`,
+  };
+  withRepository(files, (root) => {
     const created = run(root, [
       'create',
       '--repo',
@@ -82,7 +87,7 @@ test('publishes one ignored profile atomically and validates freshness', () => {
       '--package',
       '.',
       '--config',
-      'playwright.config.ts',
+      config,
     ]);
 
     assert.equal(created.status, 0, created.stderr);
@@ -94,7 +99,7 @@ test('publishes one ignored profile atomically and validates freshness', () => {
     assert.deepEqual(profile.selection, {
       package: '.',
       config_mode: 'config',
-      config: 'playwright.config.ts',
+      config,
     });
     assert.equal(profile.scan.status, 'complete');
     assert.equal(profile.facts.test_id.attribute, 'data-test');
@@ -106,14 +111,20 @@ test('publishes one ignored profile atomically and validates freshness', () => {
     assert.equal(valid.report.status, 'fresh');
     assert.equal(valid.report.profile.facts.test_id.attribute, 'data-test');
 
+    writeFileSync(path.join(root, config), 'export default { retries: 1 };\n');
+    assert.equal(git(root, 'status', '--short'), '');
+    const stale = run(root, ['validate', '--repo', '.']);
+    assert.equal(stale.status, 1);
+    assert.equal(stale.report.error, 'profile-stale');
+    assert.equal(stale.report.reason, 'repository-content-changed');
+    writeFileSync(path.join(root, config), files[config]);
     writeFileSync(
       path.join(root, 'src', 'new.ts'),
       'export const value = 1;\n',
     );
-    const stale = run(root, ['validate', '--repo', '.']);
-    assert.equal(stale.status, 1);
-    assert.equal(stale.report.error, 'profile-stale');
-    assert.equal(stale.report.reason, 'repository-membership-changed');
+    const added = run(root, ['validate', '--repo', '.']);
+    assert.equal(added.status, 1);
+    assert.equal(added.report.reason, 'repository-membership-changed');
   });
 });
 

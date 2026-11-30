@@ -591,9 +591,7 @@ function validateProfileBindings(root, profile) {
       if (
         config !== profile.selection.config.replaceAll('\\', '/') ||
         !selectedConfigPath(root, config, packagePath) ||
-        !Object.hasOwn(profile.freshness.sources, config) ||
-        !lstatSync(path.join(root, config)).isFile() ||
-        !isContained(root, realpathSync(path.join(root, config)))
+        !Object.hasOwn(profile.freshness.sources, config)
       )
         fail('profile-invalid');
     }
