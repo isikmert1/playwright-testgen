@@ -1,7 +1,35 @@
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
+const { maskEvidenceUuids } = require('../../hooks/hook-audit.cjs');
 const parseShell = require('../../vendor/shell-quote/parse');
 const { SAFE_ERROR_CODE } = require('../process.cjs');
+
+function formatEvalEvidence(evidence, indent) {
+  const text =
+    typeof evidence === 'string'
+      ? evidence
+      : JSON.stringify(evidence, null, indent);
+  return maskEvidenceUuids(text);
+}
+
+function archiveSourceBytes(bytes) {
+  const text = bytes.toString('utf8');
+  if (text !== maskEvidenceUuids(text))
+    throw new Error('source-artifact-contains-uuid');
+  return bytes;
+}
+
+function correlateHookAudit(records, toolUses) {
+  const ids = new Map();
+  for (const { id } of toolUses ?? []) {
+    if (typeof id === 'string') ids.set(maskEvidenceUuids(id), id);
+  }
+  return (records ?? []).map((record) => {
+    const id = record?.tool_use_id;
+    if (typeof id !== 'string') return record;
+    return { ...record, tool_use_id: ids.get(maskEvidenceUuids(id)) ?? id };
+  });
+}
 
 function authorExecutionAttempts(output) {
   const blocks = Array.isArray(output)
@@ -360,7 +388,8 @@ function countValues(values, allowed) {
   );
 }
 
-function traceFailureDiagnostics(tracePath, parsedAgent, hookAudit) {
+function traceFailureDiagnostics(tracePath, parsedAgent, auditRecords) {
+  const hookAudit = correlateHookAudit(auditRecords, parsedAgent.tool_uses);
   const operations = parsedAgent.diagnostic_operations ?? [];
   const toolResults = parsedAgent.tool_results ?? [];
   const bootstrap = operations.filter(
@@ -591,12 +620,15 @@ function combineResult(primary, cleanup) {
 
 module.exports = {
   agentFailure,
+  archiveSourceBytes,
   authorExecutionAttempts,
   authorProfileAccessAttempts,
   buildClaudeArguments,
   combineResult,
+  correlateHookAudit,
   emptyRuntime,
   evaluationFailure,
+  formatEvalEvidence,
   parseAgentStream,
   traceFailureDiagnostics,
 };

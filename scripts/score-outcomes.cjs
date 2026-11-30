@@ -3,6 +3,7 @@
 const { createHash } = require('node:crypto');
 const { existsSync, readFileSync, readdirSync } = require('node:fs');
 const path = require('node:path');
+const { maskEvidenceUuids } = require('../hooks/hook-audit.cjs');
 
 const root = path.resolve(__dirname, '..');
 const cases = [
@@ -57,6 +58,7 @@ function datasetDigest() {
   ])
     add(directory);
   files.push(
+    'hooks/hook-audit.cjs',
     'scripts/run-healer-defect-refusal.cjs',
     'scripts/run-generation-eval.cjs',
     'scripts/run-generation-candidate.cjs',
@@ -735,7 +737,9 @@ function main() {
     options['--baseline'] != null
       ? compareOutcomeSummaries(readJson(options['--baseline']), summary)
       : null;
-  process.stdout.write(`${JSON.stringify({ summary, comparison }, null, 2)}\n`);
+  process.stdout.write(
+    `${maskEvidenceUuids(JSON.stringify({ summary, comparison }, null, 2))}\n`,
+  );
   if (
     summary.status !== 'complete' ||
     summary.critical_failures.length > 0 ||

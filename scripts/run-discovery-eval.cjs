@@ -12,6 +12,7 @@ const { validateCommand } = require('../hooks/validate-command.cjs');
 const { captureSnapshot, currentHead } = require('./repository-snapshot.cjs');
 const {
   buildClaudeArguments,
+  formatEvalEvidence,
   parseAgentStream,
 } = require('./eval/agent-evidence.cjs');
 const {
@@ -353,6 +354,7 @@ async function collectDiscovery(definition, signal, options) {
     ...options,
     role: 'playwright-test-explorer',
     datasetPaths: [
+      'hooks/hook-audit.cjs',
       `${caseRelative}/case.json`,
       `${caseRelative}/grader.json`,
       `${caseRelative}/order.spec.ts`,
@@ -434,7 +436,10 @@ async function collectDiscovery(definition, signal, options) {
           ).length > 0;
         const elapsed = Date.now() - started;
         assertProcessStopped(agent);
-        writeFileSync(path.join(resultDirectory, 'agent.jsonl'), agent.output);
+        writeFileSync(
+          path.join(resultDirectory, 'agent.jsonl'),
+          formatEvalEvidence(agent.output),
+        );
         const parsed = parseAgentStream(agent.output);
         const grade = gradeDiscovery(agent.output, {
           repository: state.repository,
@@ -516,7 +521,7 @@ async function main() {
       lifecycle.signal,
       options,
     );
-    process.stdout.write(`${JSON.stringify(result)}\n`);
+    process.stdout.write(`${formatEvalEvidence(result)}\n`);
     if (result.status !== 'passed') process.exitCode = 1;
   } catch (error) {
     process.stderr.write(`${error.code ?? 'evaluation-options-invalid'}\n`);

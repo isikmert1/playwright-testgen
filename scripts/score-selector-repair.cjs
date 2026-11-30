@@ -1,3 +1,4 @@
+const { correlateHookAudit } = require('./eval/agent-evidence.cjs');
 const { GOVERNED_HEALERS } = require('./score-healer-defect-refusal.cjs');
 
 function fail(reason) {
@@ -44,7 +45,10 @@ function scoreSelectorRepair(evidence) {
   const results = new Map(
     (evidence.tool_results ?? []).map((result) => [result.tool_use_id, result]),
   );
-  const governed = (evidence.hook_audit ?? []).some(
+  const governed = correlateHookAudit(
+    evidence.hook_audit,
+    evidence.tool_uses,
+  ).some(
     (record) =>
       record?.schema_version === 'testgen-hook-audit.v1' &&
       GOVERNED_HEALERS.has(record.agent_type) &&

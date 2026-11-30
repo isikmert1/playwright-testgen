@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
 const {
   cpSync,
@@ -20,7 +21,10 @@ const {
   runBounded,
   stopProcessTree,
 } = require('../scripts/process.cjs');
-const { parseAgentStream } = require('../scripts/eval/agent-evidence.cjs');
+const {
+  formatEvalEvidence,
+  parseAgentStream,
+} = require('../scripts/eval/agent-evidence.cjs');
 const {
   findInstalledPlugin,
   preparePluginSource,
@@ -466,7 +470,7 @@ test('records governed hook identity and decision without command content', () =
     hook_event_name: 'PreToolUse',
     tool_name: 'Bash',
     tool_input: { command: runnerCommand },
-    tool_use_id: 'tool-1',
+    tool_use_id: randomUUID(),
   };
   const runHook = (hookPayload) =>
     spawnSync(
@@ -492,10 +496,20 @@ test('records governed hook identity and decision without command content', () =
       .map(JSON.parse);
     assert.equal(records[0].agent_type, payload.agent_type);
     assert.equal(records[0].tool_name, payload.tool_name);
-    assert.equal(records[0].tool_use_id, payload.tool_use_id);
+    assert.ok(records[0].tool_use_id !== payload.tool_use_id);
+    assert.ok(
+      records[0].tool_use_id === formatEvalEvidence(payload.tool_use_id),
+    );
     assert.equal(records[0].decision, 'allow');
     assert.equal(records[0].operation, 'approved-spec-run');
     assert.match(records[0].hook_sha256, /^[a-f0-9]{64}$/u);
+    const live = evidence({
+      hook_audit: records,
+      installed_hook_sha256: records[0].hook_sha256,
+    });
+    live.tool_uses[0].id = payload.tool_use_id;
+    live.tool_results[0].tool_use_id = payload.tool_use_id;
+    assert.equal(scoreEvidence(live).hook_governance, 'verified');
     assert.doesNotMatch(JSON.stringify(records), /npx --no playwright/u);
   } finally {
     rmSync(temporaryRoot, { force: true, recursive: true });

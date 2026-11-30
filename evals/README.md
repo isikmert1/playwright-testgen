@@ -266,6 +266,15 @@ revision.
 
 ## Evidence and cleanup
 
+Testgen replaces UUIDs in saved Claude transcript copies with stable aliases.
+Matching aliases let you follow the same event or session across exchanges.
+The checkpoint keeps the original session ID in memory to resume Claude.
+Public CI summaries omit both the identifiers and their private aliases.
+
+The evaluator archives generated specs and handoffs byte for byte so that
+review and execution refer to the same content. A UUID in either file stops
+archival, including a synthetic ID used as test data.
+
 Keep raw transcripts, application output, Playwright reports, and browser auth
 state private and out of Git. They can contain tokens or credentials. Treat
 public CI logs and artifacts as published material.

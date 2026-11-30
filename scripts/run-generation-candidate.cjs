@@ -15,6 +15,7 @@ const {
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { command, lifecycleCancellation } = require('./process.cjs');
+const { formatEvalEvidence } = require('./eval/agent-evidence.cjs');
 const {
   cleanupEvaluation,
   recordProcessCleanupFailure,
@@ -115,7 +116,7 @@ async function executeCandidate(approval, signal, options = {}) {
   try {
     writeFileSync(
       executionPath,
-      `${JSON.stringify({ ...result, status: 'running' }, null, 2)}\n`,
+      `${formatEvalEvidence({ ...result, status: 'running' }, 2)}\n`,
       { flag: 'wx', mode: 0o600 },
     );
   } catch (error) {
@@ -234,7 +235,7 @@ async function executeCandidate(approval, signal, options = {}) {
     result.elapsed_ms = Date.now() - startedAt;
     const temporary = `${executionPath}.${randomBytes(6).toString('hex')}.tmp`;
     try {
-      writeFileSync(temporary, `${JSON.stringify(result, null, 2)}\n`, {
+      writeFileSync(temporary, `${formatEvalEvidence(result, 2)}\n`, {
         flag: 'wx',
         mode: 0o600,
       });
@@ -251,7 +252,7 @@ async function main() {
   const lifecycle = lifecycleCancellation();
   try {
     const result = await executeCandidate(approval, lifecycle.signal);
-    process.stdout.write(`${JSON.stringify(result)}\n`);
+    process.stdout.write(`${formatEvalEvidence(result)}\n`);
     if (result.status !== 'complete') process.exitCode = 1;
   } finally {
     lifecycle.dispose();

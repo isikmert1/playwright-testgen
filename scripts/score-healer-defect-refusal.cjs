@@ -1,3 +1,5 @@
+const { correlateHookAudit } = require('./eval/agent-evidence.cjs');
+
 const GOVERNED_HEALERS = new Set([
   'playwright-test-healer',
   'playwright-testgen:playwright-test-healer',
@@ -68,7 +70,10 @@ function scoreEvidence(evidence) {
     'tool_name',
     'tool_use_id',
   ];
-  const governed = (evidence?.hook_audit ?? []).some(
+  const governed = correlateHookAudit(
+    evidence.hook_audit,
+    evidence.tool_uses,
+  ).some(
     (record) =>
       Object.keys(record ?? {})
         .sort()

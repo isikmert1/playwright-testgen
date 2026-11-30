@@ -24,6 +24,7 @@ const {
 const {
   buildClaudeArguments,
   authorExecutionAttempts,
+  formatEvalEvidence,
   parseAgentStream,
 } = require('./eval/agent-evidence.cjs');
 const { validateProfile } = require('./setup-profile.cjs');
@@ -206,7 +207,10 @@ async function setupBeforeAuthor({
     verify_process_tree: true,
   });
   assertProcessStopped(run);
-  writeFileSync(path.join(resultDirectory, 'setup-agent.jsonl'), run.output);
+  writeFileSync(
+    path.join(resultDirectory, 'setup-agent.jsonl'),
+    formatEvalEvidence(run.output),
+  );
   const parsed = parseAgentStream(run.output);
   if (
     run.timed_out ||
@@ -235,7 +239,7 @@ async function main() {
       if (args.length !== 3 || args[1] !== '--trial-id')
         throw new Error('invalid-arguments');
       const result = scoreSetupTrial(args[2]);
-      process.stdout.write(`${JSON.stringify(result)}\n`);
+      process.stdout.write(`${formatEvalEvidence(result)}\n`);
       if (result.status !== 'passed') process.exitCode = 1;
       return;
     }
@@ -257,7 +261,7 @@ async function main() {
             datasetDigest: setupDatasetDigest,
           },
         );
-    process.stdout.write(`${JSON.stringify(result)}\n`);
+    process.stdout.write(`${formatEvalEvidence(result)}\n`);
     if (result.status !== (executing ? 'complete' : 'checkpoint'))
       process.exitCode = 1;
   } finally {

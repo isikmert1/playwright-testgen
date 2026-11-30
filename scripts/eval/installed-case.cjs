@@ -10,7 +10,10 @@ const {
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
-const { evaluationFailure } = require('./agent-evidence.cjs');
+const {
+  evaluationFailure,
+  formatEvalEvidence,
+} = require('./agent-evidence.cjs');
 const { executable, fail } = require('../process.cjs');
 const {
   cleanupEvaluation,
@@ -225,7 +228,7 @@ async function collectInstalledCase(definition, signal, options) {
     result.elapsed_ms = Date.now() - startedAt;
     writeFileSync(
       path.join(resultDirectory, 'result.json'),
-      `${JSON.stringify(result, null, 2)}\n`,
+      `${formatEvalEvidence(result, 2)}\n`,
     );
   }
   return result;

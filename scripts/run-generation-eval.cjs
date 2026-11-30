@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 
-const { randomBytes } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const {
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -20,9 +19,11 @@ const {
 } = require('./process.cjs');
 const {
   buildClaudeArguments,
+  archiveSourceBytes,
   authorExecutionAttempts,
   authorProfileAccessAttempts,
   evaluationFailure,
+  formatEvalEvidence,
   parseAgentStream,
 } = require('./eval/agent-evidence.cjs');
 const {
@@ -31,7 +32,6 @@ const {
   verifyBrowserReadiness,
   evaluatedRevision,
   installPlugin,
-  hashFile,
   preflight,
   preparePluginSource,
   prepareTarget,
@@ -244,7 +244,10 @@ async function collectCandidate(definition, signal, options = {}) {
       },
     );
     assertProcessStopped(agent);
-    writeFileSync(path.join(resultDirectory, 'agent.jsonl'), agent.output);
+    writeFileSync(
+      path.join(resultDirectory, 'agent.jsonl'),
+      formatEvalEvidence(agent.output),
+    );
     const parsed = parseAgentStream(agent.output);
     result.execution_attempts = authorExecutionAttempts(agent.output);
     if (options.setupBeforeAuthor != null)
@@ -283,7 +286,8 @@ async function collectCandidate(definition, signal, options = {}) {
       handoffPath,
       signal,
     );
-    const handoff = readJson(handoffPath);
+    const handoffBytes = archiveSourceBytes(readFileSync(handoffPath));
+    const handoff = JSON.parse(handoffBytes.toString('utf8'));
     if (
       handoff.spec_path !== definition.spec_path ||
       handoff.scenario_ref !== definition.scenario_ref ||
@@ -296,12 +300,15 @@ async function collectCandidate(definition, signal, options = {}) {
       throw new Error('handoff-mismatch');
     const candidatePath = path.join(state.repository, definition.spec_path);
     if (!existsSync(candidatePath)) throw new Error('candidate-missing');
-    copyFileSync(
-      candidatePath,
+    const candidate = archiveSourceBytes(readFileSync(candidatePath));
+    writeFileSync(
       path.join(resultDirectory, path.basename(definition.spec_path)),
+      candidate,
     );
-    copyFileSync(handoffPath, path.join(resultDirectory, 'handoff.json'));
-    result.candidate_sha256 = hashFile(candidatePath);
+    writeFileSync(path.join(resultDirectory, 'handoff.json'), handoffBytes);
+    result.candidate_sha256 = createHash('sha256')
+      .update(candidate)
+      .digest('hex');
     result.status = 'checkpoint';
   } catch (error) {
     recordProcessCleanupFailure(state, error);
@@ -314,7 +321,7 @@ async function collectCandidate(definition, signal, options = {}) {
     if (cleanup.status !== 'passed') result.status = 'incomplete';
     writeFileSync(
       path.join(resultDirectory, 'result.json'),
-      `${JSON.stringify(result, null, 2)}\n`,
+      `${formatEvalEvidence(result, 2)}\n`,
     );
   }
   return result;
@@ -332,7 +339,7 @@ async function main() {
   const lifecycle = lifecycleCancellation();
   try {
     const result = await collectCandidate(readJson(casePath), lifecycle.signal);
-    process.stdout.write(`${JSON.stringify(result)}\n`);
+    process.stdout.write(`${formatEvalEvidence(result)}\n`);
     if (result.status !== 'checkpoint') process.exitCode = 1;
   } finally {
     lifecycle.dispose();

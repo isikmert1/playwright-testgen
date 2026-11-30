@@ -1,6 +1,7 @@
 const { createHash } = require('node:crypto');
 const path = require('node:path');
 const { parse } = require('espree');
+const { maskEvidenceUuids } = require('../../hooks/hook-audit.cjs');
 const parseShell = require('../../vendor/shell-quote/parse');
 const { authorExecutionAttempts } = require('./agent-evidence.cjs');
 
@@ -509,10 +510,17 @@ function checkpointEvidence(
     /playwright-cli/u.test(block.input.command) &&
     block.input.command.includes(`-s=${snapshot?.run_id}`) &&
     new RegExp(`\\s${action}(?:\\s|$)`, 'u').test(block.input.command);
+  const session =
+    typeof parsed.session_id === 'string'
+      ? maskEvidenceUuids(parsed.session_id)
+      : null;
   return {
     session_id: parsed.session_id ?? null,
     session_sha256:
-      typeof parsed.session_id === 'string' ? sha256(parsed.session_id) : null,
+      session == null
+        ? null
+        : (/^uuid-sha256-([0-9a-f]{64})$/u.exec(session)?.[1] ??
+          sha256(session)),
     author_delegations: delegations.filter((block) =>
       role(block, 'playwright-test-author'),
     ).length,
@@ -556,7 +564,7 @@ function checkpointEvidence(
       ['run', 'adjust', 'skip'].every((action) =>
         new RegExp(`\\b${action}\\b`, 'iu').test(text),
       ),
-    checkpoint_sha256: sha256(text),
+    checkpoint_sha256: sha256(maskEvidenceUuids(text)),
     ...(final
       ? {
           disposition:

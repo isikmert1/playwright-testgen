@@ -10,6 +10,7 @@ const path = require('node:path');
 const {
   agentFailure,
   buildClaudeArguments,
+  formatEvalEvidence,
   parseAgentStream,
 } = require('./eval/agent-evidence.cjs');
 const {
@@ -175,7 +176,7 @@ async function runCheckpoint(
     assertProcessStopped(invocation);
     writeFileSync(
       path.join(resultDirectory, `exchange-${exchanges.length + 1}.jsonl`),
-      invocation.output,
+      formatEvalEvidence(invocation.output),
     );
     const parsed = parseAgentStream(invocation.output, {
       include_private_evidence: true,
@@ -409,6 +410,7 @@ async function main() {
         role: 'playwright-test-author',
         datasetDigest: () => {
           const files = [
+            'hooks/hook-audit.cjs',
             'evals/cases/coordinator-adjust-skip/case.json',
             'scripts/run-checkpoint-eval.cjs',
             'scripts/run-generation-eval.cjs',
@@ -435,7 +437,7 @@ async function main() {
         run: (context) => runCheckpoint(context, options.definition),
       },
     );
-    process.stdout.write(`${JSON.stringify(result)}\n`);
+    process.stdout.write(`${formatEvalEvidence(result)}\n`);
     if (result.status !== 'passed') process.exitCode = 1;
   } catch {
     process.stdout.write(
