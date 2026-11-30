@@ -9,7 +9,7 @@ const {
   realpathSync,
 } = require('node:fs');
 const path = require('node:path');
-const { isContained } = require('../hooks/run-policy.cjs');
+const { isContained, samePath } = require('../hooks/run-policy.cjs');
 
 const RUN_ID = /^tg-[a-f0-9]{24}$/u;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/u;
@@ -146,12 +146,6 @@ function comparableRepoPath(value) {
 
 function isInside(root, candidate) {
   return isContained(root, candidate, true);
-}
-
-function samePath(left, right) {
-  return process.platform === 'win32'
-    ? left.toLowerCase() === right.toLowerCase()
-    : left === right;
 }
 
 function isText(value, maximum) {
