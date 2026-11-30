@@ -1084,7 +1084,6 @@ async function cleanupEvaluation(state) {
 
 module.exports = {
   recordProcessCleanupFailure,
-  assertPluginBlind,
   cleanupEvaluation,
   allTests,
   scorePlaywrightReport,

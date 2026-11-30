@@ -13,7 +13,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const test = require('node:test');
-const { parse } = require('shell-quote');
+const parse = require('../vendor/shell-quote/parse');
 const { validateCommand } = require('../hooks/validate-command.cjs');
 
 const repositoryRoot = path.resolve(__dirname, '..');
@@ -924,6 +924,7 @@ test('requires debug runners to be background tasks', () => {
 
 test('binds collection and execution to the selected workspace package', () => {
   withTargetRepository(({ runDirectory, targetRepository }) => {
+    const configOption = '--config=e2e.config.ts';
     const packageDirectory = path.join(targetRepository, 'apps', 'web');
     const specRelative = 'apps/web/tests/account.spec.ts';
     const specPath = path.join(targetRepository, specRelative);
@@ -936,12 +937,13 @@ test('binds collection and execution to the selected workspace package', () => {
     updatePolicy(runDirectory, {
       approved_spec: specRelative,
       package_directory: 'apps/web',
+      allowed_runner_options: [configOption],
     });
     const filter = exactSpecFilter(targetRepository, specRelative);
 
     const collection = runHook(
       targetRepository,
-      `cd apps/web && npx --no playwright test '${filter}' --list`,
+      `cd apps/web && npx --no playwright test '${filter}' --list ${configOption}`,
     );
     assert.equal(collection.permissionDecision, 'allow');
 
@@ -952,15 +954,17 @@ test('binds collection and execution to the selected workspace package', () => {
       {
         command:
           `cd apps/web && PLAYWRIGHT_HTML_OPEN=never npx --no playwright test '${filter}' ` +
-          `--retries=0 --repeat-each=1 --output=${output}`,
+          `${configOption} --retries=0 --repeat-each=1 --output=${output}`,
       },
       'playwright-test-healer',
     );
     assert.equal(execution.permissionDecision, 'allow');
 
     assert.equal(
-      runHook(targetRepository, `npx --no playwright test '${filter}' --list`)
-        .permissionDecision,
+      runHook(
+        targetRepository,
+        `npx --no playwright test '${filter}' --list ${configOption}`,
+      ).permissionDecision,
       'deny',
     );
   });

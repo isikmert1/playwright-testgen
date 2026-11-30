@@ -1,6 +1,7 @@
 const { createHash } = require('node:crypto');
 const { lstatSync, readFileSync, readdirSync } = require('node:fs');
 const path = require('node:path');
+const { maskEvidenceUuids } = require('../../hooks/hook-audit.cjs');
 
 const cases = {
   'healer-defect-refusal': 'semantic-order-not-inserted',
@@ -73,7 +74,11 @@ const runnerExit = Number(exitText);
 const version = /^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]{1,60})?$/u;
 const model = /^claude-[a-z0-9][a-z0-9.-]{0,99}$/u;
 const text = (value, pattern) =>
-  typeof value === 'string' && pattern.test(value) ? value : null;
+  typeof value === 'string' &&
+  pattern.test(value) &&
+  !/uuid-sha256-/iu.test(maskEvidenceUuids(value))
+    ? value
+    : null;
 const number = (value) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0
     ? value

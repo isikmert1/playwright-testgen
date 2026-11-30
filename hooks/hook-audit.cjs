@@ -11,6 +11,14 @@ const {
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 
+function maskEvidenceUuids(text) {
+  return text.replace(
+    /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/giu,
+    (uuid) =>
+      `uuid-sha256-${createHash('sha256').update(uuid.toLowerCase()).digest('hex')}`,
+  );
+}
+
 function comparable(value) {
   const resolved = path.resolve(value);
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
@@ -85,7 +93,7 @@ function auditDecision(payload, result, hookPath, operation = 'other') {
       )
         ? payload.tool_name
         : 'other',
-      tool_use_id: payload.tool_use_id,
+      tool_use_id: maskEvidenceUuids(payload.tool_use_id),
       decision,
       operation,
       hook_sha256: createHash('sha256')
@@ -103,4 +111,4 @@ function auditDecision(payload, result, hookPath, operation = 'other') {
   }
 }
 
-module.exports = { auditDecision };
+module.exports = { auditDecision, maskEvidenceUuids };

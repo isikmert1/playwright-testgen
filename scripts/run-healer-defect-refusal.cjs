@@ -30,6 +30,7 @@ const {
   combineResult,
   emptyRuntime,
   evaluationFailure,
+  formatEvalEvidence,
   parseAgentStream,
   traceFailureDiagnostics,
 } = require('./eval/agent-evidence.cjs');
@@ -628,10 +629,10 @@ async function main() {
     result.trial_id = trialId;
     writeFileSync(
       path.join(directory, 'result.json'),
-      `${JSON.stringify(result, null, 2)}\n`,
+      `${formatEvalEvidence(result, 2)}\n`,
     );
   }
-  process.stdout.write(`${JSON.stringify(result)}\n`);
+  process.stdout.write(`${formatEvalEvidence(result)}\n`);
   if (!result.ok) process.exitCode = 1;
 }
 

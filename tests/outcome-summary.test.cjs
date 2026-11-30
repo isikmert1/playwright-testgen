@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const {
   cpSync,
   mkdirSync,
@@ -16,6 +17,7 @@ const { runInNewContext } = require('node:vm');
 const {
   combineResult,
   evaluationFailure,
+  formatEvalEvidence,
 } = require('../scripts/eval/agent-evidence.cjs');
 const {
   compareOutcomeSummaries,
@@ -226,6 +228,12 @@ test('public CI summary excludes private evidence and preserves runner and clean
       JSON.parse(wrongModel.stdout).model_resolved,
       'claude-sonnet-5',
     );
+    const privateAlias = formatEvalEvidence(randomUUID());
+    runtime.model_resolved = `claude-${privateAlias}`;
+    const privateModel = summarize(0);
+    assert.equal(privateModel.status, 1);
+    assert.ok(!privateModel.stdout.includes(privateAlias));
+    assert.equal(JSON.parse(privateModel.stdout).model_resolved, null);
     runtime.model_resolved = 'claude-sonnet-5-5';
     runtime.node = '24.13.0';
     const wrongRuntime = summarize(0);
@@ -727,6 +735,7 @@ test('changes dataset identity when Windows evaluation cleanup changes', () => {
       'evals/cases',
       'evals/seeded-bugs',
       'evals/targets/semantic-only',
+      'hooks/hook-audit.cjs',
       'scripts',
     ])
       cpSync(path.join(repository, relative), path.join(directory, relative), {
@@ -1037,7 +1046,12 @@ function repairEvidence(overrides = {}) {
 }
 
 test('accepts an independently verified selector repair', () => {
-  assert.deepEqual(scoreSelectorRepair(repairEvidence()), {
+  const value = repairEvidence();
+  const original = randomUUID();
+  value.tool_uses[0].id = formatEvalEvidence(original);
+  value.tool_results[0].tool_use_id = value.tool_uses[0].id;
+  value.hook_audit[0].tool_use_id = original;
+  assert.deepEqual(scoreSelectorRepair(value), {
     status: 'passed',
     classification: 'selector-drift',
     healer_attempts: 2,
@@ -1090,6 +1104,11 @@ test('retains rejected trace evidence and propagates unverified teardown', async
     },
   );
   const modulePath = require.resolve('../scripts/run-selector-repair-eval.cjs');
+  const tracePath = path.join(runDirectory, 'healer-trace.json');
+  const rawTrace = `{invalid ${randomUUID()}`;
+  t.mock.method(require('node:fs'), 'readFileSync', (file, ...args) =>
+    file === tracePath ? rawTrace : readFileSync(file, ...args),
+  );
   const previous = require.cache[modulePath];
   delete require.cache[modulePath];
   t.after(() => {
@@ -1104,6 +1123,13 @@ test('retains rejected trace evidence and propagates unverified teardown', async
       evidenceDirectory,
     ),
     (error) => error === cleanupError,
+  );
+  const savedTrace = readFileSync(
+    path.join(evidenceDirectory, 'healer-trace.json'),
+    'utf8',
+  );
+  assert.ok(
+    savedTrace !== rawTrace && savedTrace === formatEvalEvidence(rawTrace),
   );
   const elsewhere = path.join(repository, 'elsewhere');
   mkdirSync(elsewhere);
@@ -1121,7 +1147,7 @@ test('retains rejected trace evidence and propagates unverified teardown', async
   );
   assert.equal(
     readFileSync(path.join(evidenceDirectory, 'healer-trace.json'), 'utf8'),
-    '{invalid',
+    savedTrace,
   );
 });
 

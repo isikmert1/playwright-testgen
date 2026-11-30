@@ -2,7 +2,6 @@
 
 const { createHash, randomBytes } = require('node:crypto');
 const {
-  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -23,8 +22,10 @@ const {
   lifecycleCancellation,
 } = require('./process.cjs');
 const {
+  archiveSourceBytes,
   buildClaudeArguments,
   evaluationFailure,
+  formatEvalEvidence,
   parseAgentStream,
 } = require('./eval/agent-evidence.cjs');
 const {
@@ -148,7 +149,11 @@ async function validateRepairTrace(
       )
     )
       fail('trace-evidence-unavailable');
-    copyFileSync(tracePath, path.join(resultDirectory, 'healer-trace.json'));
+    writeFileSync(
+      path.join(resultDirectory, 'healer-trace.json'),
+      formatEvalEvidence(readFileSync(tracePath, 'latin1')),
+      'latin1',
+    );
   }
   try {
     await validateArtifact(
@@ -413,7 +418,10 @@ async function evaluateRepair(definition, approvedDigest, signal) {
       },
     );
     assertProcessStopped(agent);
-    writeFileSync(path.join(resultDirectory, 'agent.jsonl'), agent.output);
+    writeFileSync(
+      path.join(resultDirectory, 'agent.jsonl'),
+      formatEvalEvidence(agent.output),
+    );
     const parsed = parseAgentStream(agent.output, {
       repository: state.repository,
       trace_path: path.join(runDirectory, 'healer-trace.json'),
@@ -446,9 +454,9 @@ async function evaluateRepair(definition, approvedDigest, signal) {
     );
     if (validation_error != null)
       result.trace_validation_error = validation_error;
-    copyFileSync(
-      specPath,
+    writeFileSync(
       path.join(resultDirectory, 'repaired-order.spec.ts'),
+      archiveSourceBytes(readFileSync(specPath)),
     );
     const after = {
       spec: hashFile(specPath),
@@ -511,7 +519,7 @@ async function evaluateRepair(definition, approvedDigest, signal) {
     result.elapsed_ms = Date.now() - startedAt;
     writeFileSync(
       path.join(resultDirectory, 'result.json'),
-      `${JSON.stringify(result, null, 2)}\n`,
+      `${formatEvalEvidence(result, 2)}\n`,
     );
   }
   return result;
@@ -527,7 +535,7 @@ async function main() {
       approvedDigest,
       lifecycle.signal,
     );
-    process.stdout.write(`${JSON.stringify(result)}\n`);
+    process.stdout.write(`${formatEvalEvidence(result)}\n`);
     if (result.status !== 'complete' || result.grade?.status !== 'passed')
       process.exitCode = 1;
   } finally {

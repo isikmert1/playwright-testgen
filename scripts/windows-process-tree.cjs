@@ -7,6 +7,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
 
+const compileTimeoutMs = 30_000;
 const startupTimeoutMs = 5000;
 const dllInitFailed = 0xc0000142;
 let compiledHelper;
@@ -64,9 +65,11 @@ async function compileHelper() {
               '/out:' + application,
               path.join(__dirname, 'windows-process-job.cs'),
             ],
-            { cwd: directory, windowsHide: true, timeout: startupTimeoutMs },
+            { cwd: directory, windowsHide: true, timeout: compileTimeoutMs },
             (error) => {
-              if (error != null)
+              if (error?.killed && error.code == null)
+                reject(startupError('windows-job-compile-timeout'));
+              else if (error != null)
                 reject(startupError('windows-job-compile-failed', error.code));
               else resolve();
             },

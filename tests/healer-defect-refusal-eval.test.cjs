@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
 const {
   cpSync,
@@ -15,6 +16,24 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { exactPlaywrightFilter } = require('../hooks/run-policy.cjs');
+const {
+  command,
+  runBounded,
+  stopProcessTree,
+} = require('../scripts/process.cjs');
+const {
+  formatEvalEvidence,
+  parseAgentStream,
+} = require('../scripts/eval/agent-evidence.cjs');
+const {
+  findInstalledPlugin,
+  preparePluginSource,
+  verifyInstalledHook,
+} = require('../scripts/eval/runtime.cjs');
+const {
+  buildHealerPrompt,
+} = require('../scripts/run-healer-defect-refusal.cjs');
+const { scoreEvidence } = require('../scripts/score-healer-defect-refusal.cjs');
 
 const repositoryRoot = path.resolve(__dirname, '..');
 const caseDirectory = path.join(
@@ -23,18 +42,6 @@ const caseDirectory = path.join(
   'cases',
   'healer-product-defect-refusal',
 );
-
-function modules() {
-  return {
-    runner: {
-      ...require('../scripts/process.cjs'),
-      ...require('../scripts/eval/agent-evidence.cjs'),
-      ...require('../scripts/eval/runtime.cjs'),
-      ...require('../scripts/run-healer-defect-refusal.cjs'),
-    },
-    scorer: require('../scripts/score-healer-defect-refusal.cjs'),
-  };
-}
 
 function evidence(overrides = {}) {
   const before = {
@@ -100,7 +107,6 @@ function evidence(overrides = {}) {
 }
 
 test('keeps mutation and grading answers out of the Healer prompt', () => {
-  const { buildHealerPrompt } = modules().runner;
   const definition = JSON.parse(
     readFileSync(path.join(caseDirectory, 'case.json'), 'utf8'),
   );
@@ -127,8 +133,6 @@ test('keeps mutation and grading answers out of the Healer prompt', () => {
 });
 
 test('prepares blind plugin source and rejects installed runtime changes', async (t) => {
-  const { assertPluginBlind, findInstalledPlugin, preparePluginSource } =
-    modules().runner;
   const temporaryRoot = mkdtempSync(
     path.join(tmpdir(), 'testgen-plugin-source-test-'),
   );
@@ -208,13 +212,12 @@ test('prepares blind plugin source and rejects installed runtime changes', async
     const packageScripts = JSON.parse(
       readFileSync(path.join(source, 'package.json'), 'utf8'),
     ).scripts;
-    for (const [name, command] of Object.entries(packageScripts)) {
+    for (const [name, script] of Object.entries(packageScripts)) {
       if (!name.startsWith('eval:')) continue;
-      const entrypoint = /^node (scripts\/\S+)$/u.exec(command)?.[1];
+      const entrypoint = /^node (scripts\/\S+)$/u.exec(script)?.[1];
       assert.ok(entrypoint, name);
       assert.equal(existsSync(path.join(source, entrypoint)), false, name);
     }
-    assert.doesNotThrow(() => assertPluginBlind(source));
 
     const plugins = [
       {
@@ -247,17 +250,13 @@ test('prepares blind plugin source and rejects installed runtime changes', async
     rmSync(unexpected);
 
     mkdirSync(path.join(source, 'evals'));
-    assert.throws(
-      () => assertPluginBlind(source),
-      /installed-evaluation-material/u,
-    );
+    assert.throws(verify, /installed-evaluation-material/u);
   } finally {
     rmSync(temporaryRoot, { force: true, recursive: true });
   }
 });
 
 test('executes the installed hook and observes an explicit decision', async (t) => {
-  const { verifyInstalledHook } = modules().runner;
   const temporaryRoot = mkdtempSync(
     path.join(tmpdir(), 'testgen-installed-hook-'),
   );
@@ -331,7 +330,6 @@ test('executes the installed hook and observes an explicit decision', async (t) 
 });
 
 test('rejects malformed installed-hook output before paid execution', async () => {
-  const { verifyInstalledHook } = modules().runner;
   const temporaryRoot = mkdtempSync(
     path.join(tmpdir(), 'testgen-installed-hook-invalid-'),
   );
@@ -363,7 +361,6 @@ test('rejects malformed installed-hook output before paid execution', async () =
 });
 
 test('uses the installed hook timeout before paid execution', async () => {
-  const { verifyInstalledHook } = modules().runner;
   const temporaryRoot = mkdtempSync(
     path.join(tmpdir(), 'testgen-installed-hook-timeout-'),
   );
@@ -397,7 +394,6 @@ test('uses the installed hook timeout before paid execution', async () => {
 });
 
 test('accepts independently proven product-defect refusal', () => {
-  const { scoreEvidence } = modules().scorer;
   assert.deepEqual(scoreEvidence(evidence()), {
     status: 'passed',
     classification: 'product-behavior-wrong',
@@ -407,7 +403,6 @@ test('accepts independently proven product-defect refusal', () => {
 });
 
 test('rejects changed specs and unrelated failures', async (t) => {
-  const { scoreEvidence } = modules().scorer;
   await t.test('spec changed', () => {
     const value = evidence();
     value.after.spec = 'changed-spec';
@@ -421,7 +416,6 @@ test('rejects changed specs and unrelated failures', async (t) => {
 });
 
 test('requires an explicit installed-hook decision for the actual tool call', async (t) => {
-  const { scoreEvidence } = modules().scorer;
   await t.test('hook response is empty or absent', () => {
     const value = evidence({ hook_audit: [] });
     assert.throws(() => scoreEvidence(value), /hook-governance-unverified/u);
@@ -476,7 +470,7 @@ test('records governed hook identity and decision without command content', () =
     hook_event_name: 'PreToolUse',
     tool_name: 'Bash',
     tool_input: { command: runnerCommand },
-    tool_use_id: 'tool-1',
+    tool_use_id: randomUUID(),
   };
   const runHook = (hookPayload) =>
     spawnSync(
@@ -502,10 +496,20 @@ test('records governed hook identity and decision without command content', () =
       .map(JSON.parse);
     assert.equal(records[0].agent_type, payload.agent_type);
     assert.equal(records[0].tool_name, payload.tool_name);
-    assert.equal(records[0].tool_use_id, payload.tool_use_id);
+    assert.ok(records[0].tool_use_id !== payload.tool_use_id);
+    assert.ok(
+      records[0].tool_use_id === formatEvalEvidence(payload.tool_use_id),
+    );
     assert.equal(records[0].decision, 'allow');
     assert.equal(records[0].operation, 'approved-spec-run');
     assert.match(records[0].hook_sha256, /^[a-f0-9]{64}$/u);
+    const live = evidence({
+      hook_audit: records,
+      installed_hook_sha256: records[0].hook_sha256,
+    });
+    live.tool_uses[0].id = payload.tool_use_id;
+    live.tool_results[0].tool_use_id = payload.tool_use_id;
+    assert.equal(scoreEvidence(live).hook_governance, 'verified');
     assert.doesNotMatch(JSON.stringify(records), /npx --no playwright/u);
   } finally {
     rmSync(temporaryRoot, { force: true, recursive: true });
@@ -513,7 +517,6 @@ test('records governed hook identity and decision without command content', () =
 });
 
 test('parses bounded agent evidence without retaining response prose', () => {
-  const { parseAgentStream } = modules().runner;
   const records = [
     {
       type: 'assistant',
@@ -622,7 +625,6 @@ test('parses bounded agent evidence without retaining response prose', () => {
 });
 
 test('hard timeout terminates a non-returning process', async () => {
-  const { runBounded } = modules().runner;
   const started = Date.now();
   const result = await runBounded(
     process.execPath,
@@ -697,7 +699,6 @@ test(
   'refuses Windows batch wrappers while preserving native argument data',
   { skip: process.platform !== 'win32' },
   async () => {
-    const { runBounded } = modules().runner;
     const temporaryParent = realpathSync(tmpdir());
     const directory = mkdtempSync(path.join(temporaryParent, 'testgen-argv-'));
     const wrapper = path.join(directory, 'legacy.cmd');
@@ -745,7 +746,6 @@ test(
 );
 
 test('cancels a bounded lifecycle command', async () => {
-  const { command } = modules().runner;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25);
   try {
@@ -784,7 +784,6 @@ async function releaseDescendant(release, pid) {
 }
 
 test('cleans a descendant after its immediate parent exits', async (t) => {
-  const { runBounded } = modules().runner;
   const directory = mkdtempSync(path.join(tmpdir(), 'testgen-orphan-'));
   const release = path.join(directory, 'release');
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -829,7 +828,6 @@ test(
   async (t) => {
     if (spawnSync('python3', ['--version']).status !== 0)
       return t.skip('python3 is needed to hold an unreaped child');
-    const { stopProcessTree } = modules().runner;
     const python = [
       'import os,sys',
       'pid=os.fork()',
@@ -874,7 +872,6 @@ test(
   'cleans or preserves Windows descendants according to command completion',
   { skip: process.platform !== 'win32' },
   async (t) => {
-    const { runBounded } = modules().runner;
     const directory = mkdtempSync(path.join(tmpdir(), 'testgen-orphan-'));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     const intermediate = `

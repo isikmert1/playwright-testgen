@@ -87,6 +87,13 @@ The plugin installs at user scope by default. See
 for other scopes. Start a fresh Claude Code session from the application's Git
 root so Testgen's startup hook loads.
 
+To update an existing installation, run the following command and start a fresh
+Claude Code session:
+
+```sh
+claude plugin update playwright-testgen@playwright-testgen
+```
+
 On macOS, Linux, and WSL, start a dedicated Testgen session with its built-in
 tools explicitly enabled. These hosts omit native file search by default:
 

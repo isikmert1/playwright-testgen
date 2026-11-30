@@ -50,5 +50,9 @@ how to reproduce it, and the checks you ran. Add meaningful regression coverage
 when a behavior change needs it, and reuse existing coverage where it fits.
 Use Conventional Commits for commit messages.
 
+For a marketplace release, bump `version` in `.claude-plugin/plugin.json`
+and match it in `package.json` and the root package-lock entries. Claude Code
+uses the plugin manifest version to decide when to update a cached installation.
+
 See [Architecture](docs/architecture.md) for component ownership, runtime
 boundaries, and artifact cleanup.

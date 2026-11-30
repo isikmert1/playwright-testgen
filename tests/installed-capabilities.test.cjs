@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
 const {
   mkdirSync,
   mkdtempSync,
@@ -11,12 +12,17 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const {
+  checkpointEvidence,
   gradeCheckpoint,
   inspectAssertions,
   nextExchangeLimits,
   runCheckpoint,
 } = require('../scripts/run-checkpoint-eval.cjs');
-const { parseAgentStream } = require('../scripts/eval/agent-evidence.cjs');
+const {
+  archiveSourceBytes,
+  formatEvalEvidence,
+  parseAgentStream,
+} = require('../scripts/eval/agent-evidence.cjs');
 
 const definition = JSON.parse(
   readFileSync(
@@ -254,6 +260,7 @@ test('deterministic checkpoint replay resumes twice and gates skip on the revise
     resultDirectory,
   };
   const budgets = [];
+  const sessionId = randomUUID();
   let calls = 0;
   let omitRevisionCheckpoint = false;
   let executeBeforeApproval = false;
@@ -272,10 +279,9 @@ test('deterministic checkpoint replay resumes twice and gates skip on the revise
     budgets.push(args[args.indexOf('--max-budget-usd') + 1]);
     assert.equal(args.includes('--no-session-persistence'), false);
     assert.equal(args.includes('--agent'), false);
-    if (calls > 1)
-      assert.equal(args[args.indexOf('--resume') + 1], 'fixture-host-session');
+    if (calls > 1) assert.ok(args[args.indexOf('--resume') + 1] === sessionId);
     const records = [
-      { type: 'system', subtype: 'init', session_id: 'fixture-host-session' },
+      { type: 'system', subtype: 'init', session_id: sessionId },
     ];
     const uses = [];
     const use = (id, name, input) => {
@@ -415,7 +421,7 @@ test('deterministic checkpoint replay resumes twice and gates skip on the revise
             content: [
               {
                 type: 'text',
-                text: `${definition.spec_path}; notebook-details-visible; lint passed. Choose run, adjust, or skip.`,
+                text: `${definition.spec_path}; notebook-details-visible; lint passed. Choose run, adjust, or skip. Session ${sessionId}.`,
               },
             ],
           },
@@ -478,7 +484,7 @@ test('deterministic checkpoint replay resumes twice and gates skip on the revise
     records.push({
       type: 'result',
       subtype: 'success',
-      session_id: 'fixture-host-session',
+      session_id: sessionId,
       total_cost_usd: 0.4,
       duration_ms: 1,
     });
@@ -490,6 +496,24 @@ test('deterministic checkpoint replay resumes twice and gates skip on the revise
   const result = await runCheckpoint(context, definition, invoke);
   assert.equal(result.status, 'passed');
   assert.equal(calls, 3);
+  for (let exchange = 1; exchange <= calls; exchange += 1) {
+    const transcript = readFileSync(
+      path.join(resultDirectory, `exchange-${exchange}.jsonl`),
+      'utf8',
+    );
+    assert.ok(!transcript.toLowerCase().includes(sessionId));
+    if (exchange === 1) {
+      const replay = checkpointEvidence(
+        parseAgentStream(transcript, { include_private_evidence: true }),
+        repository,
+        definition,
+        { ...snapshot(spec), run_id: runId },
+      );
+      const recorded = context.result.checkpoints[0].evidence;
+      assert.equal(replay.session_sha256, recorded.session_sha256);
+      assert.equal(replay.checkpoint_sha256, recorded.checkpoint_sha256);
+    }
+  }
   assert.deepEqual(budgets, ['2', '1.6', '1.2']);
   assert.equal(context.result.checkpoints.length, 2);
   assert.notEqual(
@@ -666,6 +690,36 @@ test('failed Author exchange restores only its policy-owned browser session afte
     /checkpoint-agent-failed/u,
   );
   assert.equal(context.result.host_restoration.browser_session, 'failed');
+});
+
+test('saved evidence preserves UUID correlations in structured results and incomplete streams', () => {
+  const sessionId = randomUUID();
+  const eventId = randomUUID();
+  const record = {
+    session_id: sessionId,
+    uuid: eventId,
+    output_file: `/sessions/${sessionId.toUpperCase()}/result`,
+  };
+  const stream = `${JSON.stringify(record)}\r\nunfinished event: ${eventId}`;
+  const saved = JSON.parse(formatEvalEvidence(record));
+  const transcript = formatEvalEvidence(stream);
+  assert.ok(!transcript.toLowerCase().includes(sessionId));
+  assert.ok(!transcript.toLowerCase().includes(eventId));
+  assert.ok(saved.session_id !== saved.uuid);
+  assert.ok(saved.output_file === `/sessions/${saved.session_id}/result`);
+  assert.ok(
+    transcript ===
+      `${JSON.stringify(saved)}\r\nunfinished event: ${saved.uuid}`,
+  );
+});
+
+test('approval artifacts keep their exact bytes or are rejected before archival', () => {
+  const bytes = Buffer.from('test.skip()\r\n');
+  assert.equal(archiveSourceBytes(bytes), bytes);
+  assert.throws(
+    () => archiveSourceBytes(Buffer.from(`// ${randomUUID()}`)),
+    /source-artifact-contains-uuid/u,
+  );
 });
 
 test('does not select a resumable session from conflicting host evidence', () => {

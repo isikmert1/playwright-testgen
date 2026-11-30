@@ -39,7 +39,9 @@ const EXCLUDED = new Set([
   '.svelte-kit',
 ]);
 const ATTRIBUTES = ['data-testid', 'data-test', 'data-cy', 'test-id'];
-const CONFIG = /^playwright\.config\.[cm]?[jt]s$/u;
+const DEFAULT_CONFIG = /^playwright\.config\.[cm]?[jt]s$/u;
+const EXPLICIT_CONFIG =
+  /^(?:playwright|e2e)(?:[._-][a-zA-Z0-9]+)*[._-]config(?:[._-][a-zA-Z0-9]+)*\.[cm]?[jt]s$/u;
 const DEFAULT_CONFIG_EXTENSIONS = ['ts', 'js', 'mts', 'mjs', 'cts', 'cjs'];
 const SOURCE = /\.(?:[cm]?[jt]sx?|vue|svelte|cshtml|erb|blade\.php|html)$/u;
 const CREDENTIAL =
@@ -278,20 +280,23 @@ function ownedByPackage(relative, selectedPackage, packages) {
   );
 }
 
-function matchingConfigs(paths, selectedPackage, packages) {
-  return paths
-    .filter(
-      (relative) =>
-        CONFIG.test(path.posix.basename(relative)) &&
-        (ownedByPackage(relative, selectedPackage, packages) ||
-          !relative.includes('/')),
-    )
+function matchingConfigs(root, paths, selectedPackage, selectedConfig) {
+  const candidates = new Set(
+    paths.filter((relative) =>
+      DEFAULT_CONFIG.test(path.posix.basename(relative)),
+    ),
+  );
+  if (selectedConfig != null) candidates.add(selectedConfig);
+  return [...candidates]
+    .filter((relative) => selectedConfigPath(root, relative, selectedPackage))
     .sort();
 }
 
 function selectedConfigPath(root, relative, selectedPackage) {
   if (
-    !CONFIG.test(path.posix.basename(relative)) ||
+    safeRelative(relative) !== relative ||
+    excluded(relative) ||
+    !EXPLICIT_CONFIG.test(path.posix.basename(relative)) ||
     (selectedPackage !== '.' &&
       relative.includes('/') &&
       !relative.startsWith(`${selectedPackage}/`)) ||
@@ -308,7 +313,17 @@ function selectedConfigPath(root, relative, selectedPackage) {
       return false;
     parent = path.posix.dirname(parent);
   }
-  return true;
+  try {
+    const filename = path.join(root, relative);
+    const stat = lstatSync(filename);
+    return (
+      stat.isFile() &&
+      stat.nlink === 1 &&
+      path.relative(filename, realpathSync(filename)) === ''
+    );
+  } catch {
+    return false;
+  }
 }
 
 function attributeCount(text, attribute) {
@@ -671,7 +686,7 @@ function profileRepository({
   const configs =
     packagePath == null
       ? []
-      : matchingConfigs(paths, packagePath, packagePaths);
+      : matchingConfigs(root, paths, packagePath, selectedConfig);
   if (configless && selectedConfig != null) fail('config-selection-invalid');
   if (
     configless &&
