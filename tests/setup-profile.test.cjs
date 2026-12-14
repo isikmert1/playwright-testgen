@@ -128,6 +128,22 @@ test('publishes a profile and detects edits to its explicitly selected Git-ignor
   });
 });
 
+test('publishes the current test layout after an unstaged rename', () => {
+  withRepository({ 'tests/order.spec.ts': '' }, (root) => {
+    renameSync(
+      path.join(root, 'tests/order.spec.ts'),
+      path.join(root, 'tests/cart.spec.ts'),
+    );
+    const created = run(root, ['create', '--repo', '.']);
+    assert.equal(created.status, 0, created.stdout);
+    const valid = run(root, ['validate', '--repo', '.']);
+    assert.equal(valid.status, 0, valid.stdout);
+    assert.deepEqual(valid.report.profile.facts.layout.tests, [
+      'tests/cart.spec.ts',
+    ]);
+  });
+});
+
 test('rejects missing facts and facts that disagree with inspected evidence', () => {
   withRepository({}, (root) => {
     const created = run(root, ['create', '--repo', '.']);

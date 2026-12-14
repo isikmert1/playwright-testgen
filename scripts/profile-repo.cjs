@@ -130,9 +130,10 @@ function nestedRoot(root, relative) {
   return null;
 }
 
-function ownedFile(root, relative) {
+function ownedFile(root, relative, statOptions) {
   const absolute = path.join(root, relative);
-  const stat = lstatSync(absolute);
+  const stat = lstatSync(absolute, statOptions);
+  if (stat == null) return null;
   const resolved = realpathSync(absolute);
   if (!stat.isFile() || stat.nlink !== 1 || !isContained(root, resolved, true))
     return null;
@@ -186,7 +187,9 @@ function listedPaths(root, limits, scan) {
     }
     if (excluded(relative)) continue;
     try {
-      if (ownedFile(root, relative) == null) continue;
+      // Git lists indexed files even after an unstaged deletion or rename.
+      if (ownedFile(root, relative, { throwIfNoEntry: false }) == null)
+        continue;
     } catch {
       scan.status = 'partial';
       scan.stop_reason ??= 'unreadable-source';
