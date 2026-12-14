@@ -87,10 +87,11 @@ The plugin installs at user scope by default. See
 for other scopes. Start a fresh Claude Code session from the application's Git
 root so Testgen's startup hook loads.
 
-To update an existing installation, run the following command and start a fresh
-Claude Code session:
+To update an existing installation, refresh the marketplace and update the
+plugin. Then start a fresh Claude Code session.
 
 ```sh
+claude plugin marketplace update playwright-testgen
 claude plugin update playwright-testgen@playwright-testgen
 ```
 
@@ -224,8 +225,11 @@ or repair examples are welcome. Use public or permission-cleared code, synthetic
 data, and sanitized results. See [Contributing](CONTRIBUTING.md) for how to share
 an example, report a bug, or check a code change.
 
-See [Architecture](docs/architecture.md) for component ownership and runtime
-boundaries, and [Evaluations](evals/README.md) for installed-plugin checks.
+See [Architecture](docs/architecture.md) for component ownership,
+[Security](SECURITY.md) for trust boundaries, and [Evaluations](evals/README.md)
+for installed-plugin checks. The [Notebook benchmark](benchmarks/README.md)
+checks whether a test catches incorrect dialog values even when the table
+still looks right. We have not established a comparative advantage over other tools.
 
 ## License
 

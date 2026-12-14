@@ -86,7 +86,8 @@ observation, not a reliability estimate; do not silently retry failed trials.
 - Ordinary Healer runs use the already running app. Mutation runs restore
   database bytes and remove their mock, dependency link, and temporary results.
 - The checker owns the product patch, disposable worktree, and 120-second limit.
-  On timeout, it removes the disposable checkout and results.
+  On timeout, it attempts cleanup. If it cannot verify process termination
+  or worktree removal, check the recovery record before continuing.
 - Never run `yarn db:seed` during a measurement.
 
 After a check, inspect `git status --short` and `git worktree list --porcelain`.

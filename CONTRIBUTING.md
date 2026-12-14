@@ -50,9 +50,19 @@ how to reproduce it, and the checks you ran. Add meaningful regression coverage
 when a behavior change needs it, and reuse existing coverage where it fits.
 Use Conventional Commits for commit messages.
 
-For a marketplace release, bump `version` in `.claude-plugin/plugin.json`
-and match it in `package.json` and the root package-lock entries. Claude Code
-uses the plugin manifest version to decide when to update a cached installation.
+## Marketplace releases
+
+1. Describe user-visible changes in the [changelog](CHANGELOG.md). For a
+   marketplace update, bump `version` in `.claude-plugin/plugin.json` and
+   match it in `package.json` and both root package-lock entries. CI checks
+   that they agree. Claude Code uses the manifest version for cached updates.
+2. Run the local checks above and review both Windows and Ubuntu CI results
+   on the release revision. Keep model-backed evaluation results separate.
+3. Verify a clean install and an upgrade from the previous version in a
+   disposable Claude Code profile using the [installation guide](README.md#install).
+   Start a fresh session and confirm the installed version and startup hook.
+   Check setup in a sample application without relying on the plugin checkout's
+   development dependencies. Report any failed checks alongside the revision.
 
 See [Architecture](docs/architecture.md) for component ownership, runtime
 boundaries, and artifact cleanup.
