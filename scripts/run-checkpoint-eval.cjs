@@ -11,6 +11,7 @@ const {
   agentFailure,
   buildClaudeArguments,
   formatEvalEvidence,
+  observeBrowserSessions,
   parseAgentStream,
 } = require('./eval/agent-evidence.cjs');
 const {
@@ -25,7 +26,12 @@ const {
   runBounded,
   assertProcessStopped,
 } = require('./process.cjs');
-const { hashFile, hashFiles, validateArtifact } = require('./eval/runtime.cjs');
+const {
+  hashFile,
+  hashFiles,
+  restoreBrowserSession,
+  validateArtifact,
+} = require('./eval/runtime.cjs');
 const { loadPolicy } = require('../hooks/run-policy.cjs');
 
 const root = path.resolve(__dirname, '..');
@@ -140,6 +146,7 @@ async function runCheckpoint(
   restore = runBounded,
 ) {
   const { state, result, resultDirectory, signal } = context;
+  const runsDirectory = path.join(state.repository, '.playwright-cli/testgen');
   const startedAt = context.startedAt ?? Date.now();
   const exchanges = [];
   const checkpoints = [];
@@ -173,31 +180,19 @@ async function runCheckpoint(
         verify_process_tree: true,
       },
     );
+    const parsed = parseAgentStream(invocation.output, {
+      include_private_evidence: true,
+    });
+    observeBrowserSessions(
+      parsed.tool_blocks,
+      parsed.tool_results,
+      browserSessions,
+    );
     assertProcessStopped(invocation);
     writeFileSync(
       path.join(resultDirectory, `exchange-${exchanges.length + 1}.jsonl`),
       formatEvalEvidence(invocation.output),
     );
-    const parsed = parseAgentStream(invocation.output, {
-      include_private_evidence: true,
-    });
-    for (const block of parsed.tool_blocks ?? []) {
-      const command = ['Bash', 'PowerShell'].includes(block.name)
-        ? block.input?.command
-        : null;
-      if (typeof command !== 'string' || !command.includes('playwright-cli'))
-        continue;
-      const runId = /-s=(tg-[a-f0-9]{24})\b/u.exec(command)?.[1];
-      if (runId == null) continue;
-      if (/\sopen(?:\s|$)/u.test(command)) browserSessions.set(runId, false);
-      if (
-        /\sclose(?:\s|$)/u.test(command) &&
-        parsed.tool_results.some(
-          (entry) => entry.tool_use_id === block.id && entry.is_error === false,
-        )
-      )
-        browserSessions.set(runId, true);
-    }
     const resolvedModel = parsed.runtime.model ?? null;
     exchanges.push({
       model_requested: definition.agent.model,
@@ -251,6 +246,10 @@ async function runCheckpoint(
     };
     checkpoints.push(checkpoint);
     try {
+      if (
+        existsSync(path.join(runsDirectory, snapshot.run_id, '.playwright-cli'))
+      )
+        throw new Error('author-browser-cleanup-unverified');
       checkpoint.grade = gradeCheckpoint(
         definition,
         snapshot,
@@ -320,11 +319,7 @@ async function runCheckpoint(
     const candidatePath = path.join(state.repository, definition.spec_path);
     if (hashFile(candidatePath) !== after.candidate_sha256)
       throw new Error('candidate-changed-after-skip');
-    if (
-      existsSync(
-        path.join(state.repository, '.playwright-cli/testgen', before.run_id),
-      )
-    )
+    if (existsSync(path.join(runsDirectory, before.run_id)))
       throw new Error('skip-scratch-cleanup-unverified');
     runResult = {
       status: 'passed',
@@ -338,9 +333,10 @@ async function runCheckpoint(
     return runResult;
   } finally {
     result.host_restoration = { browser_session: 'not-needed' };
-    const parent = path.join(state.repository, '.playwright-cli/testgen');
-    const runs = existsSync(parent)
-      ? readdirSync(parent).filter((name) => /^tg-[a-f0-9]{24}$/u.test(name))
+    const runs = existsSync(runsDirectory)
+      ? readdirSync(runsDirectory).filter((name) =>
+          /^tg-[a-f0-9]{24}$/u.test(name),
+        )
       : [];
     for (const runId of runs) {
       const policy = loadPolicy(state.repository, runId);
@@ -350,37 +346,25 @@ async function runCheckpoint(
       )
         continue;
       if (
-        browserSessions.get(runId) !== false &&
+        !browserSessions.get(runId)?.needsClose &&
         !existsSync(path.join(policy.runDirectory, '.playwright-cli'))
       )
         continue;
-      let restored;
-      try {
-        const close = await restore(
-          process.execPath,
-          [context.tooling.playwright_cli, `-s=${runId}`, 'close'],
-          {
-            cwd: policy.runDirectory,
-            env: { ...process.env, PWTEST_CLI_GLOBAL_CONFIG: '.' },
-            timeout_ms: 30_000,
-            verify_process_tree: true,
-          },
-        );
-        restored =
-          close.status === 0 &&
-          !close.tree_cleanup_failed &&
-          !close.timed_out &&
-          !close.cancelled &&
-          !close.output_overflow &&
-          close.spawn_error == null;
-      } catch {
-        restored = false;
-      }
+      const restored = await restoreBrowserSession(
+        context.tooling,
+        policy.runDirectory,
+        runId,
+        restore,
+      );
+      if (restored) browserSessions.delete(runId);
       if (!restored || result.host_restoration.browser_session !== 'failed')
         result.host_restoration.browser_session = restored
           ? 'passed'
           : 'failed';
     }
+    // A removed policy cannot authorize restoration of a still-open session.
+    if (browserSessions.get(checkpoints[0]?.run_id)?.needsClose)
+      result.host_restoration.browser_session = 'failed';
     if (
       runResult != null &&
       result.host_restoration.browser_session === 'failed'

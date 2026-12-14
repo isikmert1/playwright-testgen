@@ -115,23 +115,61 @@ function parseCaseOptions(args, definition) {
   };
 }
 
-async function collectInstalledCase(definition, signal, options) {
-  const startedAt = Date.now();
+function createTrial(resultsRoot, kind) {
   const resultDirectory = path.join(
-    validateResultsRoot(options.resultsRoot),
-    `trial-${randomBytes(8).toString('hex')}`,
+    resultsRoot,
+    'trial-' + randomBytes(8).toString('hex'),
   );
   mkdirSync(resultDirectory, { recursive: true, mode: 0o700 });
-  const state = {
-    repository: null,
-    server: null,
-    temporaryRoot: null,
-    temporaryPrefix: 'testgen-capability-evaluation-',
-    plugin_installed: false,
-    marketplace_added: false,
-    plugin_state_before: null,
-    marketplace_state_before: null,
+  return {
+    resultDirectory,
+    state: { temporaryPrefix: 'testgen-' + kind + '-evaluation-' },
   };
+}
+
+async function prepareTrial(definition, state, result, signal) {
+  result.testgen_revision = await evaluatedRevision(signal);
+  const tooling = await preflight(signal, result);
+  result.node = process.versions.node;
+  result.platform = process.platform;
+  state.temporaryRoot = mkdtempSync(path.join(tmpdir(), state.temporaryPrefix));
+  const source = await preparePluginSource(
+    root,
+    state.temporaryRoot,
+    result.testgen_revision,
+    signal,
+  );
+  state.repository = await prepareTarget(
+    definition,
+    state.temporaryRoot,
+    tooling,
+    signal,
+  );
+
+  return { source, tooling };
+}
+
+// Repair verifies the failing baseline before installing the plugin.
+async function installTrialPlugin(state, source, tooling, result, signal) {
+  const { installed, compatibility } = await installPlugin(
+    state,
+    source,
+    tooling,
+    signal,
+  );
+  result.playwright = compatibility.playwright.version;
+  result.playwright_cli = compatibility.playwright_cli.version;
+  result.installed_runtime_sha256 = installed.runtime_sha256;
+
+  return { installed, compatibility };
+}
+
+async function collectInstalledCase(definition, signal, options) {
+  const startedAt = Date.now();
+  const { state, resultDirectory } = createTrial(
+    validateResultsRoot(options.resultsRoot),
+    'capability',
+  );
   const result = {
     schema_version: 'installed-capability-result.v1',
     case_id: definition.case_id,
@@ -156,34 +194,19 @@ async function collectInstalledCase(definition, signal, options) {
       fail('case-invalid');
     result.dataset_sha256 =
       options.datasetDigest?.() ?? hashFiles(root, options.datasetPaths);
-    result.testgen_revision = await evaluatedRevision(signal);
-    const tooling = await preflight(signal, result);
-    result.node = process.versions.node;
-    result.platform = process.platform;
-    state.temporaryRoot = mkdtempSync(
-      path.join(tmpdir(), state.temporaryPrefix),
-    );
-    const source = await preparePluginSource(
-      root,
-      state.temporaryRoot,
-      result.testgen_revision,
-      signal,
-    );
-    state.repository = await prepareTarget(
+    const { source, tooling } = await prepareTrial(
       definition,
-      state.temporaryRoot,
-      tooling,
+      state,
+      result,
       signal,
     );
-    const { installed, compatibility } = await installPlugin(
+    const { installed, compatibility } = await installTrialPlugin(
       state,
       source,
       tooling,
+      result,
       signal,
     );
-    result.playwright = compatibility.playwright.version;
-    result.playwright_cli = compatibility.playwright_cli.version;
-    result.installed_runtime_sha256 = installed.runtime_sha256;
     result.source_runtime_sha256 = installed.runtime_sha256;
     await verifyInstalledHook(
       installed.installPath,
@@ -234,4 +257,10 @@ async function collectInstalledCase(definition, signal, options) {
   return result;
 }
 
-module.exports = { collectInstalledCase, parseCaseOptions };
+module.exports = {
+  collectInstalledCase,
+  parseCaseOptions,
+  createTrial,
+  prepareTrial,
+  installTrialPlugin,
+};

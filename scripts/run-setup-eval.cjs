@@ -225,7 +225,8 @@ async function setupBeforeAuthor({
   const { profile } = validateProfile({ repository });
   return {
     facts: gradeSetupProfile(repository, profile, before),
-    model: parsed.runtime.model ?? definition.setup.model,
+    model_requested: definition.setup.model,
+    model: parsed.runtime.model,
     cost_usd: parsed.runtime.total_cost_usd ?? null,
     duration_ms: parsed.runtime.duration_ms ?? null,
   };

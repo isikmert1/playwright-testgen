@@ -31,6 +31,63 @@ function correlateHookAudit(records, toolUses) {
   });
 }
 
+function browserCommand(tool) {
+  const command = tool.input?.command;
+  if (
+    !['Bash', 'PowerShell'].includes(tool.name) ||
+    typeof command !== 'string' ||
+    !command.includes('playwright-cli')
+  )
+    return null;
+  let tokens;
+  try {
+    tokens = parseShell(command);
+  } catch {
+    return null;
+  }
+  let executable = tokens[0] === 'cd' && tokens[2]?.op === '&&' ? 3 : 0;
+  if (tokens[executable] === 'PWTEST_CLI_GLOBAL_CONFIG=.') executable++;
+  if (tokens[executable] !== 'playwright-cli') return null;
+  const session = /^-s=(tg-[a-f0-9]{24})$/u.exec(tokens[executable + 1])?.[1];
+  if (!session) return null;
+  return {
+    session,
+    action: tokens[executable + 2],
+    args: tokens.slice(executable + 3),
+  };
+}
+
+function observeBrowserSessions(tools, results, sessions = new Map()) {
+  const succeeded = new Set(
+    results
+      .filter((result) => !result.is_error)
+      .map((result) => result.tool_use_id),
+  );
+  for (const tool of tools) {
+    const command = browserCommand(tool);
+    if (!command || !['open', 'close'].includes(command.action)) continue;
+    const { session, action } = command;
+    const state = sessions.get(session) ?? {
+      openAttempts: 0,
+      opened: 0,
+      closed: 0,
+      needsClose: false,
+    };
+    const completed =
+      tool.input.run_in_background !== true && succeeded.has(tool.id);
+    if (action === 'open') {
+      state.openAttempts++;
+      if (completed) state.opened++;
+      state.needsClose = true;
+    } else if (command.args.length === 0 && completed) {
+      state.closed++;
+      state.needsClose = false;
+    }
+    sessions.set(session, state);
+  }
+  return sessions;
+}
+
 function authorExecutionAttempts(output) {
   const blocks = Array.isArray(output)
     ? output
@@ -71,9 +128,10 @@ function authorExecutionAttempts(output) {
 }
 
 function authorProfileAccessAttempts(output) {
-  return parseAgentStream(output, {
-    include_private_evidence: true,
-  }).tool_blocks.filter(
+  const blocks = Array.isArray(output)
+    ? output
+    : parseAgentStream(output, { include_private_evidence: true }).tool_blocks;
+  return blocks.filter(
     (block) =>
       ['Read', 'Grep', 'Glob', 'Bash', 'PowerShell'].includes(block.name) &&
       JSON.stringify(block.input ?? {}).includes('profile.v1.json'),
@@ -629,6 +687,8 @@ module.exports = {
   emptyRuntime,
   evaluationFailure,
   formatEvalEvidence,
+  observeBrowserSessions,
+  browserCommand,
   parseAgentStream,
   traceFailureDiagnostics,
 };

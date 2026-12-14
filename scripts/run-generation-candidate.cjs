@@ -3,9 +3,7 @@
 const { randomBytes } = require('node:crypto');
 const {
   copyFileSync,
-  cpSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   renameSync,
@@ -18,6 +16,8 @@ const { command, lifecycleCancellation } = require('./process.cjs');
 const { formatEvalEvidence } = require('./eval/agent-evidence.cjs');
 const {
   cleanupEvaluation,
+  copyTarget,
+  installRunner,
   recordProcessCleanupFailure,
   runApprovedSpec,
   hashFile,
@@ -131,26 +131,20 @@ async function executeCandidate(approval, signal, options = {}) {
     state.temporaryRoot = mkdtempSync(
       path.join(tmpdir(), 'testgen-candidate-evaluation-'),
     );
-    const source = path.join(
-      root,
-      'evals',
-      'targets',
-      definition.target_id,
-      descriptor.source.path,
-    );
-    const repository = path.join(state.temporaryRoot, 'repository');
-    cpSync(source, repository, {
-      recursive: true,
-      filter: (entry) =>
-        !['.git', '.playwright-cli', '.testgen', 'node_modules'].includes(
-          path.basename(entry),
+    const repository = copyTarget(
+      {
+        target_path: path.join(
+          'evals',
+          'targets',
+          definition.target_id,
+          descriptor.source.path,
         ),
-    });
+        spec_path: definition.spec_path,
+        spec_source: candidatePath,
+      },
+      state.temporaryRoot,
+    );
     state.repository = repository;
-    mkdirSync(path.dirname(path.join(repository, definition.spec_path)), {
-      recursive: true,
-    });
-    copyFileSync(candidatePath, path.join(repository, definition.spec_path));
     const before = {
       spec: hashFile(path.join(repository, definition.spec_path)),
       app: hashFile(path.join(repository, 'public', 'app.js')),
@@ -170,35 +164,12 @@ async function executeCandidate(approval, signal, options = {}) {
         signal,
       },
     );
-    await command(process.execPath, [npmCli, 'ci'], {
-      cwd: repository,
-      error: 'target-dependencies-unavailable',
-      signal,
-    });
-    const packageJson = readJson(
-      path.join(
-        repository,
-        'node_modules',
-        '@playwright',
-        'test',
-        'package.json',
-      ),
-    );
-    const playwrightCli = path.join(
+    const { playwrightCli, version } = await installRunner(
       repository,
-      'node_modules',
-      '@playwright',
-      'test',
-      typeof packageJson.bin === 'string'
-        ? packageJson.bin
-        : packageJson.bin.playwright,
-    );
-    result.runtime.playwright = packageJson.version;
-    await command(process.execPath, [playwrightCli, 'install', 'chromium'], {
-      cwd: repository,
-      error: 'runner-browser-unavailable',
+      npmCli,
       signal,
-    });
+    );
+    result.runtime.playwright = version;
     result.runtime.browser = await inspectRunnerBrowser(repository, signal);
     await startServer(state, descriptor.start.origin, signal);
     const reportPath = path.join(state.temporaryRoot, 'playwright-report.json');

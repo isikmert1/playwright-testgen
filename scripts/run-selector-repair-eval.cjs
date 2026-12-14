@@ -5,12 +5,15 @@ const {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   realpathSync,
   writeFileSync,
 } = require('node:fs');
-const { tmpdir } = require('node:os');
+const {
+  createTrial,
+  prepareTrial,
+  installTrialPlugin,
+} = require('./eval/installed-case.cjs');
 const path = require('node:path');
 const { exactPlaywrightFilter, samePath } = require('../hooks/run-policy.cjs');
 const {
@@ -33,13 +36,8 @@ const {
   recordProcessCleanupFailure,
   allTests,
   runApprovedSpec,
-  evaluatedRevision,
-  installPlugin,
   hashFile,
   hashFiles,
-  preflight,
-  preparePluginSource,
-  prepareTarget,
   startServer,
   validateArtifact,
   verifyInstalledHook,
@@ -183,60 +181,32 @@ async function evaluateRepair(definition, approvedDigest, signal) {
     descriptor.source.kind !== 'owned'
   )
     throw new Error('case-invalid');
-  const trialId = `trial-${randomBytes(8).toString('hex')}`;
-  const resultDirectory = path.join(resultsRoot, trialId);
-  mkdirSync(resultDirectory, { recursive: true, mode: 0o700 });
-  const state = {
-    marketplace_added: false,
-    marketplace_name: null,
-    plugin_id: null,
-    plugin_installed: false,
-    plugin_state_before: null,
-    marketplace_state_before: null,
-    repository: null,
-    server: null,
-    temporaryRoot: mkdtempSync(
-      path.join(tmpdir(), 'testgen-repair-evaluation-'),
-    ),
-    temporaryPrefix: 'testgen-repair-evaluation-',
-  };
+  const { state, resultDirectory } = createTrial(resultsRoot, 'repair');
   const result = {
     schema_version: 'selector-repair-eval.v1',
     case_id: definition.case_id,
-    trial_id: trialId,
+    trial_id: path.basename(resultDirectory),
     status: 'incomplete',
     approved_spec_sha256: approvedDigest,
   };
   try {
     result.dataset_sha256 = require('./score-outcomes.cjs').datasetDigest();
-    const revision = await evaluatedRevision(signal);
-    result.testgen_revision = revision;
-    const runtime = {};
-    const tooling = await preflight(signal, runtime);
-    result.claude_code = runtime.claude_code;
-    result.node = process.versions.node;
-    result.npm = runtime.npm;
-    result.host = runtime.host;
-    result.platform = process.platform;
+    const { source, tooling } = await prepareTrial(
+      {
+        ...definition,
+        target_path: path.join(
+          'evals',
+          'targets',
+          definition.target_id,
+          descriptor.source.path,
+        ),
+        origin: descriptor.start.origin,
+      },
+      state,
+      result,
+      signal,
+    );
     result.agent_limits = definition.agent;
-    const source = await preparePluginSource(
-      root,
-      state.temporaryRoot,
-      revision,
-      signal,
-    );
-    const targetPath = path.join(
-      'evals',
-      'targets',
-      definition.target_id,
-      descriptor.source.path,
-    );
-    state.repository = await prepareTarget(
-      { ...definition, target_path: targetPath },
-      state.temporaryRoot,
-      tooling,
-      signal,
-    );
     const targetPackage = readJson(
       path.join(
         state.repository,
@@ -297,15 +267,13 @@ async function evaluateRepair(definition, approvedDigest, signal) {
     if (precheck.outcome !== 'fail' || !result.selector_failure)
       throw new Error('selector-failure-not-reproduced');
 
-    const { installed, compatibility } = await installPlugin(
+    const { installed, compatibility } = await installTrialPlugin(
       state,
       source,
       tooling,
+      result,
       signal,
     );
-    result.playwright = compatibility.playwright.version;
-    result.playwright_cli = compatibility.playwright_cli.version;
-    result.installed_runtime_sha256 = installed.runtime_sha256;
     result.browsers = await verifyBrowserReadiness(
       tooling,
       state.repository,
@@ -427,7 +395,8 @@ async function evaluateRepair(definition, approvedDigest, signal) {
       trace_path: path.join(runDirectory, 'healer-trace.json'),
       approved_spec_filter: exactPlaywrightFilter(specPath),
     });
-    result.model = parsed.runtime.model ?? definition.agent.model;
+    result.model_requested = definition.agent.model;
+    result.model = parsed.runtime.model;
     result.cost_usd = parsed.runtime.total_cost_usd ?? null;
     result.duration_ms = parsed.runtime.duration_ms ?? null;
     result.usage = parsed.runtime.usage ?? null;
