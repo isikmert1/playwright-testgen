@@ -8,6 +8,7 @@
     "node": ">=22.13.0"
   },
   "scripts": {
+    "benchmark": "node benchmarks/notebook.cjs",
     "eval:generation": "node scripts/run-generation-eval.cjs",
     "eval:candidate": "node scripts/run-generation-candidate.cjs",
     "eval:setup": "node scripts/run-setup-eval.cjs",
