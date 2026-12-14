@@ -3,6 +3,7 @@
 const { createHash } = require('node:crypto');
 const { existsSync, readFileSync, readdirSync } = require('node:fs');
 const path = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
 const { maskEvidenceUuids } = require('../hooks/hook-audit.cjs');
 
 const root = path.resolve(__dirname, '..');
@@ -232,6 +233,8 @@ function readTrial(directory, caseDefinitions) {
         result.status === 'checkpoint' &&
         result.cleanup?.status === 'passed' &&
         execution?.status === 'complete' &&
+        execution.cleanup?.status === 'passed' &&
+        ['pass', 'fail'].includes(execution.first_try) &&
         execution.trial_id === trialId &&
         execution.candidate_sha256 === result.candidate_sha256 &&
         reviewValid,
@@ -255,7 +258,7 @@ function readTrial(directory, caseDefinitions) {
       complete:
         result.status === 'complete' &&
         result.cleanup?.status === 'passed' &&
-        result.grade?.status != null,
+        ['passed', 'failed'].includes(result.grade?.status),
       passed: result.grade?.status === 'passed',
       healer_attempts: result.grade?.healer_attempts ?? null,
       classification: result.grade?.classification ?? null,
@@ -264,9 +267,9 @@ function readTrial(directory, caseDefinitions) {
   return {
     ...common,
     complete:
-      (result.cleanup?.status === 'passed' ||
-        (result.ok === false && result.cleanup == null)) &&
-      (result.ok === true || result.reason === 'trace-verdict-mismatch'),
+      result.cleanup?.status === 'passed' &&
+      (result.ok === true ||
+        (result.ok === false && result.reason === 'trace-verdict-mismatch')),
     passed:
       result.ok === true &&
       result.result?.score?.classification === 'product-behavior-wrong',
@@ -416,21 +419,24 @@ function summarizeOutcomeTrials(
     );
   const completedTrials = attempts.filter((trial) => trial.complete);
   const profiles = {};
-  let profileCompatible = true;
+  let profileCompatible =
+    typeof revision === 'string' && revision.trim() !== '';
+  let sharedRuntime;
   for (const [caseId, value] of Object.entries(casesById)) {
-    const distinct = new Set(
-      value.attempts.map((trial) => JSON.stringify(trial.profile)),
-    );
     const recordedProfile = value.attempts[0]?.profile ?? null;
     const {
       agent_limits: limits = null,
       execution,
       ...runtime
     } = recordedProfile ?? {};
+    sharedRuntime ??= runtime;
     const definition = caseDefinitions.find((item) => item.case_id === caseId);
     if (
-      distinct.size !== 1 ||
       recordedProfile == null ||
+      !isDeepStrictEqual(runtime, sharedRuntime) ||
+      value.attempts.some(
+        (trial) => !isDeepStrictEqual(trial.profile, recordedProfile),
+      ) ||
       Object.values(runtime).some((item) => item == null) ||
       typeof runtime.host?.os_release !== 'string' ||
       runtime.host.os_release.length === 0 ||
