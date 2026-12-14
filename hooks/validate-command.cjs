@@ -322,15 +322,14 @@ function validateCommand(payload) {
   if (split.result != null) return split.result;
 
   const [executable, ...args] = split.remaining;
-  if (payload.agent_type.endsWith('playwright-test-explorer')) {
-    if (executable === 'playwright-cli') {
-      return validateCli(
-        parsed.cwd,
-        split.assignments,
-        args,
-        payload.agent_type,
+  if (executable === 'playwright-cli') {
+    if (payload.tool_input.run_in_background === true)
+      return deny(
+        'Run Playwright CLI commands in the foreground so their results can be verified.',
       );
-    }
+    return validateCli(parsed.cwd, split.assignments, args, payload.agent_type);
+  }
+  if (payload.agent_type.endsWith('playwright-test-explorer')) {
     if (executable === 'rm' && split.assignments.length === 0) {
       return validateCleanup(parsed.cwd, args, payload.agent_type);
     }
@@ -384,10 +383,6 @@ function validateCommand(payload) {
   }
   if (executable === 'rm' && split.assignments.length === 0) {
     return validateCleanup(parsed.cwd, args);
-  }
-
-  if (executable === 'playwright-cli') {
-    return validateCli(parsed.cwd, split.assignments, args, payload.agent_type);
   }
 
   if (executable === 'npx' && args[0] === '--no' && args[1] === 'playwright') {
