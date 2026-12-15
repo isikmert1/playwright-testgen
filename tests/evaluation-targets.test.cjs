@@ -22,6 +22,28 @@ const {
 const repositoryRoot = path.resolve(__dirname, '..');
 const targetsRoot = path.join(repositoryRoot, 'evals', 'targets');
 
+test('Notebook benchmark only credits a failed assertion at a reviewed location', () => {
+  const { verdict } = require('../benchmarks/notebook.cjs');
+  const candidate = path.join(targetsRoot, 'tests/notebook-details.spec.ts');
+  const error = {
+    location: { file: candidate, line: 8 },
+    message: 'expect(locator).toHaveText(expected) failed',
+  };
+  const result = { status: 'failed', errors: [error] };
+  const benchmarkReport = {
+    suites: [{ specs: [{ tests: [{ results: [result] }] }] }],
+  };
+  const score = () => verdict(benchmarkReport, candidate, [8]);
+  assert.equal(score(), 'detected');
+  error.location.line = 6;
+  assert.equal(score(), 'unattributed');
+  error.location.line = 8;
+  error.message = 'page crashed';
+  assert.equal(score(), 'unattributed');
+  result.status = 'passed';
+  assert.equal(score(), 'missed');
+});
+
 function readJson(filename) {
   return JSON.parse(readFileSync(filename, 'utf8'));
 }
@@ -452,7 +474,7 @@ test('restores exact database bytes after both success and failure', async (t) =
   assert.equal(readFileSync(database, 'utf8'), '{"original":true}\r\n');
 });
 
-test('failed backend startup restores the database and removes runner files', (t) => {
+function runFailingBackend(t, backend) {
   const temporaryRoot = mkdtempSync(path.join(tmpdir(), 'testgen-rwa-runner-'));
   t.after(() => rmSync(temporaryRoot, { recursive: true, force: true }));
   const repository = path.join(temporaryRoot, 'repository');
@@ -464,10 +486,7 @@ test('failed backend startup restores the database and removes runner files', (t
   mkdirSync(path.join(dependencies, 'ts-node', 'dist'), {
     recursive: true,
   });
-  writeFileSync(
-    path.join(dependencies, 'ts-node', 'dist', 'bin.js'),
-    'process.exit(1);\n',
-  );
+  writeFileSync(path.join(dependencies, 'ts-node', 'dist', 'bin.js'), backend);
   writeFileSync(
     path.join(repository, 'data', 'database.json'),
     '{"original":true}\n',
@@ -506,7 +525,16 @@ test('failed backend startup restores the database and removes runner files', (t
     },
   );
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), {
+
+  return { repository, report: JSON.parse(result.stdout) };
+}
+
+test('failed backend startup restores the database and removes runner files', (t) => {
+  const { repository, report: failure } = runFailingBackend(
+    t,
+    'process.exit(1);\n',
+  );
+  assert.deepEqual(failure, {
     protocol_version: 1,
     outcome: 'error',
     criterion_id: null,
@@ -530,51 +558,11 @@ test('failed backend startup restores the database and removes runner files', (t
 });
 
 test('runner reports nested startup and cleanup failures', (t) => {
-  const repository = mkdtempSync(path.join(tmpdir(), 'testgen-rwa-errors-'));
-  t.after(() => rmSync(repository, { recursive: true, force: true }));
-  const dependencies = path.join(repository, 'dependencies');
-  for (const directory of [
-    'data',
-    'scripts',
-    'src',
-    'tests/playwright',
-    'dependencies/ts-node/dist',
-  ])
-    mkdirSync(path.join(repository, directory), { recursive: true });
-  writeFileSync(path.join(repository, 'data', 'database.json'), '{}\n');
-  writeFileSync(path.join(repository, 'data', 'database-seed.json'), '{}\n');
-  writeFileSync(path.join(repository, 'scripts', 'mock-aws-exports.js'), '');
-  writeFileSync(
-    path.join(repository, 'tests/playwright', 'signin.spec.ts'),
-    '',
-  );
-  writeFileSync(
-    path.join(dependencies, 'ts-node', 'dist', 'bin.js'),
+  const { report: failure } = runFailingBackend(
+    t,
     "const fs = require('node:fs'); fs.renameSync('data', 'data-moved'); fs.renameSync('src/aws-exports.js', 'src/aws-exports-moved.js'); process.exit(1);\n",
   );
-
-  const result = spawnSync(
-    process.execPath,
-    [
-      rwaRunner,
-      '--phase',
-      'baseline',
-      '--spec',
-      'tests/playwright/signin.spec.ts',
-      '--criterion-id',
-      'criterion-1',
-      '--step-title',
-      stepTitle,
-    ],
-    {
-      cwd: repository,
-      env: { ...process.env, TESTGEN_TARGET_NODE_MODULES: dependencies },
-      encoding: 'utf8',
-      timeout: 10_000,
-    },
-  );
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), {
+  assert.deepEqual(failure, {
     protocol_version: 1,
     outcome: 'error',
     criterion_id: null,

@@ -756,6 +756,29 @@ test('changes dataset identity when Windows evaluation cleanup changes', () => {
   }
 });
 
+test('requires the same runtime and a recorded revision across cases', () => {
+  const attempts = definitions.flatMap(({ case_id }) => [
+    trial(case_id, 1),
+    trial(case_id, 2),
+  ]);
+  const score = () =>
+    summarizeOutcomeTrials(
+      definitions,
+      attempts,
+      'dataset',
+      attempts[0].testgen_revision,
+    ).status;
+  for (const attempt of attempts.filter((item) => item.case_id === 'repair')) {
+    attempt.profile.agent_limits.max_turns = 40;
+    attempt.profile.node = '22.14.0';
+  }
+  assert.equal(score(), 'incomplete');
+  for (const attempt of attempts) attempt.profile.node = '22.14.0';
+  assert.equal(score(), 'complete');
+  for (const attempt of attempts) attempt.testgen_revision = '';
+  assert.equal(score(), 'incomplete');
+});
+
 test('refuses incompatible comparisons and catches a green candidate with weak assertions', () => {
   const attempts = definitions.flatMap((definition) => [
     trial(definition.case_id, 1),
@@ -906,6 +929,30 @@ test('does not relabel historical trials with the current dataset', () => {
   assert.deepEqual(summary.metrics.first_try_pass, { passed: 0, eligible: 0 });
 });
 
+test('counts verified Healer failures and excludes unverified verdicts', (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'trial-healer-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  function score(result) {
+    writeFileSync(path.join(directory, 'result.json'), JSON.stringify(result));
+    return readTrial(directory, definitions);
+  }
+  const cleanup = { status: 'passed' };
+  const refusal = { ok: false, reason: 'trace-verdict-mismatch' };
+  assert.equal(score(refusal).complete, false);
+  assert.equal(score({ ...refusal, cleanup }).complete, true);
+  const repair = { case_id: 'repair', status: 'complete', cleanup };
+  assert.equal(
+    score({ ...repair, grade: { status: 'pending' } }).complete,
+    false,
+  );
+  const failed = score({
+    ...repair,
+    grade: { status: 'failed', reason: 'repair-not-confirmed' },
+  });
+  assert.equal(failed.complete, true);
+  assert.equal(failed.passed, false);
+});
+
 test('requires independent execution and criterion review for a generated candidate', () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'trial-generation-'));
   try {
@@ -930,18 +977,27 @@ test('requires independent execution and criterion review for a generated candid
       },
     ];
     assert.equal(readTrial(directory, definition).complete, false);
-    writeFileSync(
-      path.join(directory, 'execution.json'),
-      JSON.stringify({
-        trial_id: trialId,
-        status: 'incomplete',
-        dataset_sha256: 'dataset',
-        candidate_sha256: 'abc',
-        error: 'playwright-report-invalid',
-        cleanup: { status: 'failed', reason: 'temporary-cleanup-failed' },
-      }),
-    );
-    const failed = readTrial(directory, definition);
+    function scoreExecution(overrides) {
+      writeFileSync(
+        path.join(directory, 'execution.json'),
+        JSON.stringify({
+          trial_id: trialId,
+          status: 'complete',
+          dataset_sha256: 'dataset',
+          candidate_sha256: 'abc',
+          first_try: 'pass',
+          cleanup: { status: 'passed' },
+          ...overrides,
+        }),
+      );
+      return readTrial(directory, definition);
+    }
+    const failed = scoreExecution({
+      status: 'incomplete',
+      first_try: null,
+      error: 'playwright-report-invalid',
+      cleanup: { status: 'failed', reason: 'temporary-cleanup-failed' },
+    });
     assert.equal(failed.error, 'playwright-report-invalid');
     assert.equal(failed.cleanup_error, 'temporary-cleanup-failed');
     assert.equal(
@@ -949,48 +1005,34 @@ test('requires independent execution and criterion review for a generated candid
         .metrics.verification_errors,
       1,
     );
-    writeFileSync(
-      path.join(directory, 'execution.json'),
-      JSON.stringify({
-        trial_id: trialId,
-        status: 'complete',
-        dataset_sha256: 'dataset',
-        candidate_sha256: 'abc',
-        first_try: 'pass',
-      }),
-    );
-    writeFileSync(
-      path.join(directory, 'review.json'),
-      JSON.stringify({
-        status: 'approved',
-        candidate_sha256: 'wrong',
-        criterion_id: 'criterion',
-        reason: 'Checks the dialog contents.',
-        locator_policy: true,
-        assertion_specificity: true,
-      }),
-    );
-    assert.equal(readTrial(directory, definition).complete, false);
-    writeFileSync(
-      path.join(directory, 'review.json'),
-      JSON.stringify({
-        status: 'approved',
-        candidate_sha256: 'abc',
-        criterion_id: 'criterion',
-        reason: 'Checks the dialog contents.',
-        locator_policy: true,
-        assertion_specificity: true,
-      }),
-    );
-    assert.equal(readTrial(directory, definition).complete, true);
+    function review(candidate) {
+      writeFileSync(
+        path.join(directory, 'review.json'),
+        JSON.stringify({
+          status: 'approved',
+          candidate_sha256: candidate,
+          criterion_id: 'criterion',
+          reason: 'Checks the dialog contents.',
+          locator_policy: true,
+          assertion_specificity: true,
+        }),
+      );
+    }
+    review('wrong');
+    assert.equal(scoreExecution().complete, false);
+    review('abc');
+    assert.equal(scoreExecution({ cleanup: undefined }).complete, false);
+    assert.equal(scoreExecution({ first_try: 'unknown' }).complete, false);
+    const miss = scoreExecution({ first_try: 'fail' });
+    assert.equal(miss.complete, true);
+    assert.equal(miss.passed, false);
+    const success = scoreExecution();
+    assert.equal(success.complete, true);
     assert.deepEqual(
-      readTrial(directory, definition).profile.browsers,
+      success.profile.browsers,
       trial('generation', 1).profile.browsers,
     );
-    assert.deepEqual(
-      readTrial(directory, definition).profile.host,
-      trial('generation', 1).profile.host,
-    );
+    assert.deepEqual(success.profile.host, trial('generation', 1).profile.host);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

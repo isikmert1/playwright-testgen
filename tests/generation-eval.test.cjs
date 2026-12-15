@@ -137,6 +137,72 @@ test('generation evidence rejects spec execution but allows collection', () => {
   );
 });
 
+test('host restoration cannot replace a foreground Author close', async (t) => {
+  const resultsRoot = mkdtempSync(path.join(tmpdir(), 'testgen-author-'));
+  t.after(() => rmSync(resultsRoot, { recursive: true, force: true }));
+  const commands = require('../scripts/process.cjs');
+  t.mock.method(commands, 'executable', (name) => name);
+  const closed = [];
+  t.mock.method(commands, 'runBounded', async (binary, args) => {
+    if (binary === process.execPath) {
+      closed.push(args);
+      return { status: 0 };
+    }
+    const runId = /^run_id: (tg-\w+)$/mu.exec(args[1])[1];
+    const tools = ['open', 'close'].map((action) => ({
+      type: 'tool_use',
+      id: action,
+      name: 'Bash',
+      input: {
+        command: `playwright-cli -s=${runId} ${action}`,
+        run_in_background: action === 'close',
+      },
+    }));
+    const results = tools.map(({ id }) => ({
+      type: 'tool_result',
+      tool_use_id: id,
+      is_error: false,
+    }));
+    const output = [
+      { type: 'assistant', message: { content: tools } },
+      { type: 'user', message: { content: results } },
+      { type: 'result', subtype: 'success' },
+    ]
+      .map((record) => JSON.stringify(record))
+      .join('\n');
+    return { status: 0, output };
+  });
+  const runtime = freshModule(t, '../scripts/eval/runtime.cjs');
+  Object.assign(runtime, {
+    evaluatedRevision: () => 'a'.repeat(40),
+    preflight: () => ({ playwright_cli: 'cli.cjs' }),
+    preparePluginSource: () => {},
+    prepareTarget: (_, directory) => directory,
+    installPlugin: () => ({
+      installed: {},
+      compatibility: { playwright: {}, playwright_cli: {} },
+    }),
+    verifyInstalledHook: () => {},
+    startServer: () => {},
+    verifyBrowserReadiness: () => {},
+  });
+  freshModule(t, '../scripts/eval/installed-case.cjs');
+  const { collectCandidate } = freshModule(
+    t,
+    '../scripts/run-generation-eval.cjs',
+  );
+  const result = await collectCandidate(
+    require('../evals/cases/healthy-generation/case.json'),
+    undefined,
+    { resultsRoot, datasetDigest: () => 'b'.repeat(64) },
+  );
+  assert.equal(result.status, 'incomplete');
+  assert.equal(result.error, 'author-browser-cleanup-unverified');
+  assert.deepEqual(closed, [['cli.cjs', `-s=${result.run_id}`, 'close']]);
+  assert.equal(result.host_restoration.browser_session, 'passed');
+  assert.equal(result.cleanup.status, 'passed');
+});
+
 test('browser readiness records actual browser identities and closes both browsers', async (t) => {
   const repository = mkdtempSync(
     path.join(tmpdir(), 'testgen-browser-identity-'),

@@ -4,11 +4,14 @@ const { createHash, randomBytes } = require('node:crypto');
 const {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   writeFileSync,
 } = require('node:fs');
-const { tmpdir } = require('node:os');
+const {
+  createTrial,
+  prepareTrial,
+  installTrialPlugin,
+} = require('./eval/installed-case.cjs');
 const path = require('node:path');
 const { exactPlaywrightFilter } = require('../hooks/run-policy.cjs');
 const {
@@ -24,17 +27,14 @@ const {
   authorProfileAccessAttempts,
   evaluationFailure,
   formatEvalEvidence,
+  observeBrowserSessions,
   parseAgentStream,
 } = require('./eval/agent-evidence.cjs');
 const {
   cleanupEvaluation,
   recordProcessCleanupFailure,
+  restoreBrowserSession,
   verifyBrowserReadiness,
-  evaluatedRevision,
-  installPlugin,
-  preflight,
-  preparePluginSource,
-  prepareTarget,
   startServer,
   validateArtifact,
   verifyInstalledHook,
@@ -94,80 +94,46 @@ async function collectCandidate(definition, signal, options = {}) {
   )
     throw new Error('case-invalid');
 
-  const trialId = `trial-${randomBytes(8).toString('hex')}`;
-  const resultDirectory = path.join(
+  const { state, resultDirectory } = createTrial(
     options.resultsRoot ?? resultsRoot,
-    trialId,
+    'generation',
   );
-  mkdirSync(resultDirectory, { recursive: true, mode: 0o700 });
-  const state = {
-    marketplace_added: false,
-    marketplace_name: null,
-    plugin_id: null,
-    plugin_installed: false,
-    plugin_state_before: null,
-    marketplace_state_before: null,
-    repository: null,
-    server: null,
-    temporaryRoot: mkdtempSync(
-      path.join(tmpdir(), 'testgen-generation-evaluation-'),
-    ),
-    temporaryPrefix: 'testgen-generation-evaluation-',
-  };
   const result = {
     schema_version: 'generation-eval-checkpoint.v1',
     case_id: definition.case_id,
-    trial_id: trialId,
+    trial_id: path.basename(resultDirectory),
     status: 'incomplete',
     candidate_executed: null,
     execution_attempts: null,
   };
-  let cleanup;
+  let pendingSession;
   try {
     result.dataset_sha256 =
       options.datasetDigest?.() ??
       require('./score-outcomes.cjs').datasetDigest();
-    const revision = await evaluatedRevision(signal);
-    result.testgen_revision = revision;
-    const runtime = {};
-    const tooling = await preflight(signal, runtime);
-    result.claude_code = runtime.claude_code;
-    result.node = process.versions.node;
-    result.npm = runtime.npm;
-    result.host = runtime.host;
-    result.platform = process.platform;
+    const { source, tooling } = await prepareTrial(
+      {
+        ...definition,
+        target_path: path.join(
+          'evals',
+          'targets',
+          definition.target_id,
+          target.source.path,
+        ),
+        origin: target.start.origin,
+      },
+      state,
+      result,
+      signal,
+    );
     result.agent_limits = definition.agent;
-    const source = await preparePluginSource(
-      root,
-      state.temporaryRoot,
-      revision,
-      signal,
-    );
-    const definitionWithTarget = {
-      ...definition,
-      target_path: path.join(
-        'evals',
-        'targets',
-        definition.target_id,
-        target.source.path,
-      ),
-      origin: target.start.origin,
-    };
-    state.repository = await prepareTarget(
-      definitionWithTarget,
-      state.temporaryRoot,
-      tooling,
-      signal,
-    );
-    const { installed, compatibility } = await installPlugin(
+    const { installed, compatibility } = await installTrialPlugin(
       state,
       source,
       tooling,
+      result,
       signal,
     );
-    result.playwright = compatibility.playwright.version;
-    result.playwright_cli = compatibility.playwright_cli.version;
-    result.installed_runtime_sha256 = installed.runtime_sha256;
 
     if (options.setupBeforeAuthor != null)
       result.setup = await options.setupBeforeAuthor({
@@ -226,6 +192,8 @@ async function collectCandidate(definition, signal, options = {}) {
       setup_facts: result.setup?.facts,
     });
     result.setup_duration_ms = Date.now() - startedAt;
+    result.host_restoration = { browser_session: 'not-needed' };
+    pendingSession = { tooling, runDirectory };
     const agent = await runBounded(
       executable('claude'),
       buildClaudeArguments(definition, prompt),
@@ -248,18 +216,33 @@ async function collectCandidate(definition, signal, options = {}) {
       path.join(resultDirectory, 'agent.jsonl'),
       formatEvalEvidence(agent.output),
     );
-    const parsed = parseAgentStream(agent.output);
-    result.execution_attempts = authorExecutionAttempts(agent.output);
+    const parsed = parseAgentStream(agent.output, {
+      include_private_evidence: true,
+    });
+    const browser = observeBrowserSessions(
+      parsed.tool_blocks,
+      parsed.tool_results,
+    ).get(runId);
+    const closed = browser?.closed > 0 && !browser.needsClose;
+    if (closed) pendingSession = null;
+    result.role_cleanup =
+      closed &&
+      browser.opened > 0 &&
+      !existsSync(path.join(runDirectory, '.playwright-cli'))
+        ? 'passed'
+        : 'unverified';
+    result.execution_attempts = authorExecutionAttempts(parsed.tool_blocks);
     if (options.setupBeforeAuthor != null)
       result.profile_access_attempts = authorProfileAccessAttempts(
-        agent.output,
+        parsed.tool_blocks,
       );
     result.candidate_executed = result.execution_attempts === 0 ? false : null;
     result.hook_events = parsed.hook_lifecycle.length;
     result.hook_errors = parsed.hook_lifecycle.filter(
       (hook) => hook.outcome === 'error',
     ).length;
-    result.model = parsed.runtime.model ?? definition.agent.model;
+    result.model_requested = definition.agent.model;
+    result.model = parsed.runtime.model;
     result.cost_usd = parsed.runtime.total_cost_usd ?? null;
     result.duration_ms = parsed.runtime.duration_ms ?? null;
     result.usage = parsed.runtime.usage ?? null;
@@ -276,6 +259,8 @@ async function collectCandidate(definition, signal, options = {}) {
       result.hook_errors !== 0
     )
       throw new Error('author-run-failed');
+    if (result.role_cleanup !== 'passed')
+      throw new Error('author-browser-cleanup-unverified');
 
     const handoffPath = path.join(runDirectory, 'handoff.json');
     await validateArtifact(
@@ -315,10 +300,18 @@ async function collectCandidate(definition, signal, options = {}) {
     result.error = evaluationFailure(error).reason ?? error.message;
     if (error.details?.length > 0) result.details = error.details;
   } finally {
-    cleanup = await cleanupEvaluation(state);
-    result.cleanup = cleanup;
+    if (pendingSession != null) {
+      const restored = await restoreBrowserSession(
+        pendingSession.tooling,
+        pendingSession.runDirectory,
+        result.run_id,
+      );
+      result.host_restoration.browser_session = restored ? 'passed' : 'failed';
+      if (!restored) state.process_cleanup_failed = true;
+    }
+    result.cleanup = await cleanupEvaluation(state);
     result.elapsed_ms = Date.now() - startedAt;
-    if (cleanup.status !== 'passed') result.status = 'incomplete';
+    if (result.cleanup.status !== 'passed') result.status = 'incomplete';
     writeFileSync(
       path.join(resultDirectory, 'result.json'),
       `${formatEvalEvidence(result, 2)}\n`,

@@ -172,8 +172,9 @@ The exact artifact path is
 `.playwright-cli/testgen/<run_id>/healer-trace.json`. Include a separate top-level
 `repairs` collection of repairable attempt numbers, affected repository-relative
 regular-file paths, and concise reasons; paths are unique within each repair.
-Each attempt summary is one behavior-focused sentence of at most 200 characters:
-state what was observed and why it supports the classification. Put paths and
+Write each attempt summary as one behavior-focused sentence of at most 200
+characters. The schema accepts up to 240 characters. State what was observed
+and why it supports the classification. Put paths and
 signatures in their dedicated fields rather than embedding code, commands, raw
 selectors, or tool output in the summary.
 `verification-run` appears exactly once as attempt 1. An attempt's `action`

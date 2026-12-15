@@ -40,7 +40,9 @@ resource when it is created so each exit can release only run-owned resources.
 - Run attached Playwright CLI inspection commands with that validated run
   directory as their working directory so auto-generated CLI output remains a
   child of run-owned scratch.
-- Track the Bash background task ID started for `--debug=cli`.
+- Run `playwright-cli` commands in the foreground, including session close.
+  Track the Bash background task ID of the Playwright test runner started
+  for `--debug=cli`.
 - Track the exact `tw-*` identifier printed by that runner. The hook validates
   its shape and run-directory use, while Healer owns the provenance check
   against the captured runner output.

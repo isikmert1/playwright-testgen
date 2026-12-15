@@ -37,8 +37,8 @@ draft, approved project/config options, and relevant runner, route, auth,
 environment, and data facts. Never accept Author reasoning or infer intent from
 the spec alone.
 
-First operations are `Read` calls for the declared healer input, trace draft,
-and approved spec. Do not list the run directory first. Coordinator validates the
+First read the declared Healer input and approved spec. Read the trace draft
+only when ready to replace it. Coordinator validates the
 starting digest before dispatch; do not recompute or recheck the starting digest.
 
 ## Scope and execute

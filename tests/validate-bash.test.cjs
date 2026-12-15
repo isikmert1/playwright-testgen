@@ -91,6 +91,15 @@ function runToolHook(
   return output;
 }
 
+function assertToolDecision(expected, ...args) {
+  const result = runToolHook(...args);
+  assert.equal(
+    result.permissionDecision,
+    expected,
+    result.permissionDecisionReason,
+  );
+}
+
 // Policy matrices use the API; runToolHook retains process and audit coverage.
 function runHook(cwd, command, agentType = 'playwright-test-author') {
   return validateCommand({
@@ -199,13 +208,17 @@ function runCliHook(cwd, command, agentType = 'playwright-test-author') {
   );
 }
 
-test('allows the official global Playwright CLI invocation', () => {
+test('requires foreground Playwright CLI results', () => {
   withTargetRepository(({ targetRepository }) => {
-    const result = runToolHook(targetRepository, 'Bash', {
-      command: `cd .playwright-cli/testgen/${runId} && PWTEST_CLI_GLOBAL_CONFIG=. playwright-cli -s=${runId} snapshot`,
+    const command = `cd .playwright-cli/testgen/${runId} && PWTEST_CLI_GLOBAL_CONFIG=. playwright-cli -s=${runId} close`;
+    assert.equal(
+      runHook(targetRepository, command).permissionDecision,
+      'allow',
+    );
+    assertToolDecision('deny', targetRepository, 'Bash', {
+      command,
+      run_in_background: true,
     });
-
-    assert.equal(result.permissionDecision, 'allow');
   });
 });
 
@@ -213,11 +226,9 @@ test('keeps Author collection exact, foreground, and non-executing', () => {
   withTargetRepository(({ runDirectory, targetRepository }) => {
     const filter = exactSpecFilter(targetRepository);
     const collection = `npx --no playwright test '${filter}' --list`;
-    assert.equal(
-      runToolHook(targetRepository, 'Bash', { command: collection })
-        .permissionDecision,
-      'allow',
-    );
+    assertToolDecision('allow', targetRepository, 'Bash', {
+      command: collection,
+    });
 
     const commands = [
       `npx --no playwright test '${filter}'`,
@@ -235,13 +246,10 @@ test('keeps Author collection exact, foreground, and non-executing', () => {
       );
     }
 
-    assert.equal(
-      runToolHook(targetRepository, 'Bash', {
-        command: collection,
-        run_in_background: true,
-      }).permissionDecision,
-      'deny',
-    );
+    assertToolDecision('deny', targetRepository, 'Bash', {
+      command: collection,
+      run_in_background: true,
+    });
     for (const cwd of [path.join(targetRepository, 'tests'), runDirectory]) {
       assert.equal(runHook(cwd, collection).permissionDecision, 'deny');
     }
@@ -310,8 +318,7 @@ function writeDiscoveryPolicy(runDirectory, values = {}) {
 }
 
 function withDiscoveryRepository(callback) {
-  const target = createTargetRepository();
-  try {
+  withTargetRepository((target) => {
     mkdirSync(path.join(target.targetRepository, 'src'));
     writeFileSync(
       path.join(target.targetRepository, 'src', 'orders.ts'),
@@ -319,9 +326,7 @@ function withDiscoveryRepository(callback) {
     );
     writeDiscoveryPolicy(target.runDirectory);
     callback(target);
-  } finally {
-    rmSync(target.targetRepository, { force: true, recursive: true });
-  }
+  });
 }
 
 test('governs Explorer reads and bounded searches with a discovery policy', () => {
@@ -330,38 +335,32 @@ test('governs Explorer reads and bounded searches with a discovery policy', () =
       'playwright-test-explorer',
       'playwright-testgen:playwright-test-explorer',
     ]) {
-      assert.equal(
-        runToolHook(
-          targetRepository,
-          'Read',
-          { file_path: path.join(targetRepository, 'src', 'orders.ts') },
-          agentType,
-        ).permissionDecision,
+      assertToolDecision(
         'allow',
+        targetRepository,
+        'Read',
+        { file_path: path.join(targetRepository, 'src', 'orders.ts') },
+        agentType,
       );
-      assert.equal(
-        runToolHook(
-          targetRepository,
-          'Grep',
-          {
-            glob: '*.ts',
-            head_limit: 20,
-            output_mode: 'content',
-            path: path.join(targetRepository, 'src'),
-            pattern: 'route',
-          },
-          agentType,
-        ).permissionDecision,
+      assertToolDecision(
         'allow',
+        targetRepository,
+        'Grep',
+        {
+          glob: '*.ts',
+          head_limit: 20,
+          output_mode: 'content',
+          path: path.join(targetRepository, 'src'),
+          pattern: 'route',
+        },
+        agentType,
       );
-      assert.equal(
-        runToolHook(
-          targetRepository,
-          'Glob',
-          { path: path.join(targetRepository, 'src'), pattern: '**/*.ts' },
-          agentType,
-        ).permissionDecision,
+      assertToolDecision(
         'allow',
+        targetRepository,
+        'Glob',
+        { path: path.join(targetRepository, 'src'), pattern: '**/*.ts' },
+        agentType,
       );
     }
   });
@@ -375,17 +374,15 @@ test('discovery policy grants no Author or Healer authority', () => {
     ]) {
       const artifact = path.join(runDirectory, filename);
       writeFileSync(artifact, '{}');
-      assert.equal(
-        runToolHook(
-          targetRepository,
-          'Write',
-          {
-            file_path: artifact,
-            content: '{}',
-          },
-          role,
-        ).permissionDecision,
+      assertToolDecision(
         'deny',
+        targetRepository,
+        'Write',
+        {
+          file_path: artifact,
+          content: '{}',
+        },
+        role,
       );
     }
   });
@@ -482,45 +479,39 @@ test('allows only bounded Explorer history and read-only browser inspection', ()
 test('bounds Explorer search output and excludes run scratch', () => {
   withDiscoveryRepository(({ runDirectory, targetRepository }) => {
     const sourceDirectory = path.join(targetRepository, 'src');
-    assert.equal(
-      runToolHook(
-        targetRepository,
-        'Grep',
-        {
-          path: sourceDirectory,
-          pattern: 'route',
-          output_mode: 'content',
-          head_limit: 101,
-        },
-        'playwright-test-explorer',
-      ).permissionDecision,
+    assertToolDecision(
       'deny',
+      targetRepository,
+      'Grep',
+      {
+        path: sourceDirectory,
+        pattern: 'route',
+        output_mode: 'content',
+        head_limit: 101,
+      },
+      'playwright-test-explorer',
     );
-    assert.equal(
-      runToolHook(
-        targetRepository,
-        'Glob',
-        { path: sourceDirectory, pattern: '**/*' },
-        'playwright-test-explorer',
-      ).permissionDecision,
+    assertToolDecision(
       'deny',
+      targetRepository,
+      'Glob',
+      { path: sourceDirectory, pattern: '**/*' },
+      'playwright-test-explorer',
     );
 
     const alias = path.join(sourceDirectory, 'run-scratch');
     symlinkSync(runDirectory, alias, 'junction');
-    assert.equal(
-      runToolHook(
-        targetRepository,
-        'Grep',
-        {
-          path: alias,
-          pattern: 'discovery',
-          output_mode: 'content',
-          head_limit: 20,
-        },
-        'playwright-test-explorer',
-      ).permissionDecision,
+    assertToolDecision(
       'deny',
+      targetRepository,
+      'Grep',
+      {
+        path: alias,
+        pattern: 'discovery',
+        output_mode: 'content',
+        head_limit: 20,
+      },
+      'playwright-test-explorer',
     );
   });
 });
@@ -550,19 +541,17 @@ test('keeps Explorer away from credentials and evaluation answers', () => {
         sensitivePath,
       );
     }
-    assert.equal(
-      runToolHook(
-        targetRepository,
-        'Grep',
-        {
-          path: path.join(targetRepository, 'src'),
-          pattern: 'secret',
-          head_limit: 5,
-          output_mode: 'content',
-        },
-        'playwright-test-explorer',
-      ).permissionDecision,
+    assertToolDecision(
       'deny',
+      targetRepository,
+      'Grep',
+      {
+        path: path.join(targetRepository, 'src'),
+        pattern: 'secret',
+        head_limit: 5,
+        output_mode: 'content',
+      },
+      'playwright-test-explorer',
     );
   });
 });
@@ -812,16 +801,14 @@ test('appends hook audit records to an ordinary existing file', () => {
 
     try {
       for (const toolUseId of ['tool-first-audit', 'tool-second-audit']) {
-        assert.equal(
-          runToolHook(
-            targetRepository,
-            'Bash',
-            { command: 'node --version' },
-            'playwright-test-healer',
-            { PLAYWRIGHT_TESTGEN_HOOK_AUDIT_PATH: auditPath },
-            toolUseId,
-          ).permissionDecision,
+        assertToolDecision(
           'allow',
+          targetRepository,
+          'Bash',
+          { command: 'node --version' },
+          'playwright-test-healer',
+          { PLAYWRIGHT_TESTGEN_HOOK_AUDIT_PATH: auditPath },
+          toolUseId,
         );
       }
       assert.deepEqual(
@@ -1013,10 +1000,12 @@ test('reserves each runner attempt before the process starts', () => {
       run_in_background: true,
     };
 
-    assert.equal(
-      runToolHook(targetRepository, 'Bash', toolInput, 'playwright-test-healer')
-        .permissionDecision,
+    assertToolDecision(
       'allow',
+      targetRepository,
+      'Bash',
+      toolInput,
+      'playwright-test-healer',
     );
 
     const attemptDirectory = path.join(runDirectory, 'attempt-2');
@@ -1350,28 +1339,24 @@ test('checks resolved credential targets, not just link names', (t) => {
     }
 
     for (const role of ['playwright-test-author', 'playwright-test-healer']) {
-      assert.equal(
-        runToolHook(
-          targetRepository,
-          'Read',
-          {
-            file_path: linkPath,
-          },
-          role,
-        ).permissionDecision,
+      assertToolDecision(
         'deny',
+        targetRepository,
+        'Read',
+        {
+          file_path: linkPath,
+        },
+        role,
       );
-      assert.equal(
-        runToolHook(
-          targetRepository,
-          'Grep',
-          {
-            path: linkPath,
-            pattern: 'secret',
-          },
-          role,
-        ).permissionDecision,
+      assertToolDecision(
         'deny',
+        targetRepository,
+        'Grep',
+        {
+          path: linkPath,
+          pattern: 'secret',
+        },
+        role,
       );
     }
   });
@@ -1503,50 +1488,41 @@ test('binds artifact writes to their owning role and whole-file trace protocol',
     const handoff = path.join(runDirectory, 'handoff.json');
     const input = path.join(runDirectory, 'healer-input.json');
     const trace = path.join(runDirectory, 'healer-trace.json');
-    assert.equal(
-      runToolHook(targetRepository, 'Write', {
-        file_path: handoff,
-        content: '{}',
-      }).permissionDecision,
-      'allow',
-    );
+    assertToolDecision('allow', targetRepository, 'Write', {
+      file_path: handoff,
+      content: '{}',
+    });
     writeFileSync(handoff, '{}');
     writeFileSync(input, '{}');
     writeFileSync(trace, '{}');
-    assert.equal(
-      runToolHook(
-        targetRepository,
-        'Edit',
-        {
-          file_path: handoff,
-        },
-        'playwright-test-healer',
-      ).permissionDecision,
+    assertToolDecision(
       'deny',
+      targetRepository,
+      'Edit',
+      {
+        file_path: handoff,
+      },
+      'playwright-test-healer',
     );
-    assert.equal(
-      runToolHook(
-        targetRepository,
-        'Write',
-        {
-          file_path: input,
-          content: '{}',
-        },
-        'playwright-test-healer',
-      ).permissionDecision,
+    assertToolDecision(
       'deny',
+      targetRepository,
+      'Write',
+      {
+        file_path: input,
+        content: '{}',
+      },
+      'playwright-test-healer',
     );
-    assert.equal(
-      runToolHook(
-        targetRepository,
-        'Write',
-        {
-          file_path: trace,
-          content: '{"schema_version":"healer-trace.v2"}',
-        },
-        'playwright-test-healer',
-      ).permissionDecision,
+    assertToolDecision(
       'allow',
+      targetRepository,
+      'Write',
+      {
+        file_path: trace,
+        content: '{"schema_version":"healer-trace.v2"}',
+      },
+      'playwright-test-healer',
     );
     const partial = runToolHook(
       targetRepository,
@@ -1605,15 +1581,13 @@ test('allows only canonical installed-plugin reads required by governed agents',
       ];
       for (const approvedPath of approvedPaths) {
         writeFileSync(approvedPath, '{}');
-        assert.equal(
-          runToolHook(
-            targetRepository,
-            'Read',
-            { file_path: approvedPath },
-            'playwright-test-healer',
-            { CLAUDE_PLUGIN_ROOT: pluginRoot },
-          ).permissionDecision,
+        assertToolDecision(
           'allow',
+          targetRepository,
+          'Read',
+          { file_path: approvedPath },
+          'playwright-test-healer',
+          { CLAUDE_PLUGIN_ROOT: pluginRoot },
         );
       }
 
@@ -1673,15 +1647,13 @@ test('keeps policy-approved state opaque inside installed plugin directories', (
         stateRead.permissionDecisionReason,
         /storage state is opaque/iu,
       );
-      assert.equal(
-        runToolHook(
-          targetRepository,
-          'Read',
-          { file_path: referencePath },
-          role,
-          environment,
-        ).permissionDecision,
+      assertToolDecision(
         'allow',
+        targetRepository,
+        'Read',
+        { file_path: referencePath },
+        role,
+        environment,
       );
     }
   });
@@ -1699,30 +1671,21 @@ test('limits governed file mutations to explicitly approved paths', () => {
       allowed_write_paths: ['tests/selectors.ts', 'tests/.env'],
     });
 
-    assert.equal(
-      runToolHook(targetRepository, 'Edit', { file_path: helperPath })
-        .permissionDecision,
-      'allow',
-    );
-    assert.equal(
-      runToolHook(targetRepository, 'Edit', { file_path: exactCredentialWrite })
-        .permissionDecision,
-      'allow',
-    );
-    assert.equal(
-      runToolHook(targetRepository, 'Edit', {
-        file_path: path.join(targetRepository, 'tests', 'account.spec.ts'),
-      }).permissionDecision,
-      'allow',
-    );
+    assertToolDecision('allow', targetRepository, 'Edit', {
+      file_path: helperPath,
+    });
+    assertToolDecision('allow', targetRepository, 'Edit', {
+      file_path: exactCredentialWrite,
+    });
+    assertToolDecision('allow', targetRepository, 'Edit', {
+      file_path: path.join(targetRepository, 'tests', 'account.spec.ts'),
+    });
 
     const aliasPath = path.join(targetRepository, 'unapproved-helper.ts');
     linkSync(helperPath, aliasPath);
-    assert.equal(
-      runToolHook(targetRepository, 'Edit', { file_path: helperPath })
-        .permissionDecision,
-      'deny',
-    );
+    assertToolDecision('deny', targetRepository, 'Edit', {
+      file_path: helperPath,
+    });
 
     const denied = runToolHook(targetRepository, 'Write', {
       file_path: packagePath,
@@ -1744,22 +1707,20 @@ test('fails closed when a discovered run policy is invalid', () => {
     assert.equal(denied.permissionDecision, 'deny');
     assert.match(denied.permissionDecisionReason, /policy.*invalid/iu);
 
-    assert.equal(
-      runToolHook(
-        targetRepository,
-        'Read',
-        {
-          file_path: path.join(
-            repositoryRoot,
-            'skills',
-            'playwright-testgen',
-            'SKILL.md',
-          ),
-        },
-        'playwright-test-author',
-        { CLAUDE_PLUGIN_ROOT: repositoryRoot },
-      ).permissionDecision,
+    assertToolDecision(
       'allow',
+      targetRepository,
+      'Read',
+      {
+        file_path: path.join(
+          repositoryRoot,
+          'skills',
+          'playwright-testgen',
+          'SKILL.md',
+        ),
+      },
+      'playwright-test-author',
+      { CLAUDE_PLUGIN_ROOT: repositoryRoot },
     );
   });
 });

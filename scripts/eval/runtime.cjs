@@ -222,6 +222,36 @@ async function inspectRunnerBrowser(repository, signal) {
   return browserIdentity(readJsonOutput(output, 'browser-identity-unverified'));
 }
 
+async function restoreBrowserSession(
+  tooling,
+  directory,
+  runId,
+  run = runBounded,
+) {
+  try {
+    const close = await run(
+      process.execPath,
+      [tooling.playwright_cli, `-s=${runId}`, 'close'],
+      {
+        cwd: directory,
+        env: { ...process.env, PWTEST_CLI_GLOBAL_CONFIG: '.' },
+        timeout_ms: 30_000,
+        verify_process_tree: true,
+      },
+    );
+    return (
+      close.status === 0 &&
+      !close.tree_cleanup_failed &&
+      !close.timed_out &&
+      !close.cancelled &&
+      !close.output_overflow &&
+      close.spawn_error == null
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function verifyBrowserReadiness(
   tooling,
   repository,
@@ -531,7 +561,7 @@ async function preflight(signal, runtime) {
   };
 }
 
-async function prepareTarget(definition, temporaryRoot, tooling, signal) {
+function copyTarget(definition, temporaryRoot) {
   const source = realpathSync(
     path.resolve(repositoryRoot, definition.target_path),
   );
@@ -550,7 +580,11 @@ async function prepareTarget(definition, temporaryRoot, tooling, signal) {
       path.join(target, definition.spec_path),
     );
 
-  await command(process.execPath, [tooling.npm_cli, 'ci'], {
+  return target;
+}
+
+async function installRunner(target, npmCli, signal) {
+  await command(process.execPath, [npmCli, 'ci'], {
     cwd: target,
     error: 'target-dependencies-unavailable',
     signal,
@@ -573,6 +607,12 @@ async function prepareTarget(definition, temporaryRoot, tooling, signal) {
     error: 'runner-browser-unavailable',
     signal,
   });
+  return { playwrightCli, version: packageJson.version };
+}
+
+async function prepareTarget(definition, temporaryRoot, tooling, signal) {
+  const target = copyTarget(definition, temporaryRoot);
+  await installRunner(target, tooling.npm_cli, signal);
   await command(
     process.execPath,
     [tooling.playwright_cli, 'install', '--skills'],
@@ -1088,6 +1128,7 @@ module.exports = {
   allTests,
   scorePlaywrightReport,
   runApprovedSpec,
+  restoreBrowserSession,
   verifyBrowserReadiness,
   evaluatedRevision,
   installPlugin,
@@ -1101,6 +1142,8 @@ module.exports = {
   preflight,
   preparePluginSource,
   prepareTarget,
+  copyTarget,
+  installRunner,
   readHookAudit,
   readJson,
   readJsonOutput,

@@ -22,6 +22,12 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      - name: Check marketplace version against package metadata
+        run: >-
+          node -e "const plugin = require('./.claude-plugin/plugin.json');
+          const lock = require('./package-lock.json');
+          for (const entry of [require('./package.json'), lock, lock.packages['']])
+          require('node:assert/strict').equal(entry.version, plugin.version, 'Testgen version mismatch')"
       - run: npm ci
       - run: npm run check
       - run: npm install --global @anthropic-ai/claude-code@2.1.327

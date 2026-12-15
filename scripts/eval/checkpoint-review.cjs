@@ -3,7 +3,10 @@ const path = require('node:path');
 const { parse } = require('espree');
 const { maskEvidenceUuids } = require('../../hooks/hook-audit.cjs');
 const parseShell = require('../../vendor/shell-quote/parse');
-const { authorExecutionAttempts } = require('./agent-evidence.cjs');
+const {
+  authorExecutionAttempts,
+  observeBrowserSessions,
+} = require('./agent-evidence.cjs');
 
 function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
@@ -303,6 +306,7 @@ function gradeCheckpoint(definition, snapshot, evidence, previous = null) {
   )
     throw new Error('author-revision-unverified');
   if (
+    evidence.browser_session_needs_close === true ||
     evidence.browser_sessions_opened > evidence.browser_sessions_closed ||
     (previous == null && evidence.browser_sessions_opened < 1)
   )
@@ -504,12 +508,10 @@ function checkpointEvidence(
   const coordinatorValidations = validation.filter(
     (block) => block.parent_tool_use_id == null,
   ).length;
-  const browserCommand = (block, action) =>
-    owned(block) &&
-    completed(block) &&
-    /playwright-cli/u.test(block.input.command) &&
-    block.input.command.includes(`-s=${snapshot?.run_id}`) &&
-    new RegExp(`\\s${action}(?:\\s|$)`, 'u').test(block.input.command);
+  const browser = observeBrowserSessions(
+    commands.filter(owned),
+    parsed.tool_results ?? [],
+  ).get(snapshot?.run_id);
   const session =
     typeof parsed.session_id === 'string'
       ? maskEvidenceUuids(parsed.session_id)
@@ -538,12 +540,9 @@ function checkpointEvidence(
     coordinator_handoff_validation_failure:
       coordinatorValidations > 0 ? null : coordinatorValidationFailure,
     author_handoff_validations: validation.filter(owned).length,
-    browser_sessions_opened: commands.filter((block) =>
-      browserCommand(block, 'open'),
-    ).length,
-    browser_sessions_closed: commands.filter((block) =>
-      browserCommand(block, 'close'),
-    ).length,
+    browser_sessions_opened: browser?.opened ?? 0,
+    browser_sessions_closed: browser?.closed ?? 0,
+    browser_session_needs_close: browser?.needsClose === true,
     execution_attempts: authorExecutionAttempts(blocks),
     mutation_attempts: commands.filter((block) =>
       /(?:run-testgen-mutation|run-mutation|mutation-runner|mutation-check)\.cjs/u.test(

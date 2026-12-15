@@ -61,7 +61,14 @@ can exceed it.
 
 - `npm run eval:discovery` checks that installed Explorer recognizes existing
   order-submission coverage and abstains on unsupported bulk cancellation.
-  The grade uses actual source reads and browser cleanup.
+  The grade checks the behavioral test body and browser cleanup if a browser was opened.
+- `npm run eval:discovery -- --details` runs a separate positive case. Put
+  `--details` first. Explorer can click View Notebook details once and must
+  propose the uncovered requirement while abstaining on bulk cancellation.
+  The grader checks the existing test body, application source, successful
+  inline CLI dialog evidence, proposal references and owned session cleanup.
+  The case uses the fixture's English CLI snapshot format. An unsupported
+  rendering needs investigation even if the proposal sounds right.
 - `npm run eval:checkpoint` checks that Coordinator resumes the same session, has
   Author revise and validate the candidate under the original criteria, returns
   to approval, and honors skip. The spec must stay unexecuted. The grader
@@ -279,11 +286,20 @@ Keep raw transcripts, application output, Playwright reports, and browser auth
 state private and out of Git. They can contain tokens or credentials. Treat
 public CI logs and artifacts as published material.
 
-Check the cleanup result before starting another trial. Runners remove
+Check the cleanup result before starting another trial. A foreground close
+must follow the final open of the named browser session. Host recovery is
+reported separately and cannot earn the agent cleanup credit. Runners remove
 temporary targets and their plugin registrations, and may retain shared caches.
 If cleanup retains a target, review its local evidence and recover it before
 rerunning. Governed cases require hook evidence tied to the actual execution.
 Run only reviewed fixtures and adapters in disposable targets.
+
+## Comparing tools
+
+Use the [Notebook benchmark](../benchmarks/README.md) for a common behavioral
+check across authoring tools. It gives each reviewed candidate the same
+healthy app and three product defects. Keep its results separate from the
+installed Testgen evaluations and historical fingerprints.
 
 ## Recorded results
 

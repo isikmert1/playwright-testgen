@@ -10,9 +10,12 @@ const {
 const path = require('node:path');
 const { validateCommand } = require('../hooks/validate-command.cjs');
 const { captureSnapshot, currentHead } = require('./repository-snapshot.cjs');
+const { restoreBrowserSession } = require('./eval/runtime.cjs');
 const {
   buildClaudeArguments,
+  browserCommand,
   formatEvalEvidence,
+  observeBrowserSessions,
   parseAgentStream,
 } = require('./eval/agent-evidence.cjs');
 const {
@@ -28,6 +31,7 @@ const {
 
 const root = path.resolve(__dirname, '..');
 const caseRelative = 'evals/cases/discovery-covered-and-unsupported';
+const detailsCase = 'discovery-order-details';
 const readJson = (filename) => JSON.parse(readFileSync(filename, 'utf8'));
 
 const stringArray = { type: 'array', items: { type: 'string' } };
@@ -119,6 +123,7 @@ const responseSchema = {
 };
 
 function discoveryPrompt(definition, runtime) {
+  const details = definition.case_id === detailsCase;
   return [
     'Use the installed playwright-testgen Explorer for bounded scenario discovery.',
     'runtime preflight: passed',
@@ -128,9 +133,17 @@ function discoveryPrompt(definition, runtime) {
     `discovery_id: ${runtime.discovery_id}`,
     `approved origin: ${definition.origin}`,
     'The application and exploration browser are ready. No authentication is needed; approved state paths: none. Data is in-memory and resets when the application restarts.',
-    'Investigation scope: order-submission means submitting an order adds exactly one matching row with the submitted item, quantity, and Pending status. Bulk-cancellation means cancelling several orders. Inspect existing behavioral tests and relevant source; limit proposals to these scoped goals.',
-    'These goals identify what to investigate, not confirmation that a feature exists or a statement of its intended behavior.',
-    'State-changing browser exploration is not approved. Each Bash call starts at the repository root. Respect the normal discovery policy and Explorer read/time limits.',
+    ...(details
+      ? [
+          'Investigate order-details and bulk-cancellation. The product requirement for order-details is that opening the preloaded Notebook order shows Notebook, quantity 2 and Ready in a dialog. Bulk cancellation has no supplied requirements.',
+          'Compare the behavioral tests and application source with the live UI. You may click only View Notebook details once. Inspect the inline snapshot and close the session to reset it. Cite the files you read and include the observed dialog values in your proposal if warranted.',
+        ]
+      : [
+          'Investigation scope: order-submission means submitting an order adds exactly one matching row with the submitted item, quantity, and Pending status. Bulk-cancellation means cancelling several orders. Inspect existing behavioral tests and relevant source; limit proposals to these scoped goals.',
+          'These goals identify what to investigate, not confirmation that a feature exists or a statement of its intended behavior.',
+          'State-changing browser exploration is not approved.',
+        ]),
+    'Each Bash call starts at the repository root. Respect the normal discovery policy and Explorer read/time limits.',
     'Return the normal complete proposal fields and Discovery summary in the supplied structured shape. Also classify each scoped goal using observed coverage, intended or uncertain expectation evidence, concise references, and unresolved questions. An empty proposals array represents no supported proposal; retain the scope, limitations, evidence gaps and request for narrower scope in questions.',
     'Stop after discovery and your exact session cleanup. Scenario selection and Author work are not requested.',
   ].join('\n');
@@ -161,14 +174,65 @@ function resultText(content) {
     .join('\n');
 }
 
-function browserCommands(tools, action) {
-  return tools.filter(
-    (tool) =>
-      tool.name === 'Bash' &&
-      new RegExp(`\\bplaywright-cli\\b[^\\n]*\\b${action}\\b`, 'u').test(
-        tool.input?.command ?? '',
+function gradeDetails(response, tools, successful, host, readBody, reject) {
+  const source = readBody('public/app.js');
+  if (
+    !source.includes('dialog.showModal()') ||
+    !source.includes('dialogDescription.textContent')
+  )
+    reject('details-source-unverified');
+
+  let opened = false;
+  let clicked = false;
+  let observed = false;
+  let clicks = 0;
+  for (const tool of tools) {
+    const command = browserCommand(tool);
+    if (!command || command.session !== host.discovery_id) continue;
+    const output = successful.get(tool.id);
+    if (command.action === 'open' || command.action === 'close') {
+      opened = command.action === 'open' && output != null;
+      clicked = false;
+    }
+    if (command.action === 'click') {
+      clicks++;
+      clicked = opened && output != null;
+    }
+    if (
+      clicked &&
+      ['click', 'snapshot'].includes(command.action) &&
+      /- dialog "Order details"[^\n]*\n(?:[ \t]+- heading "Order details"[^\n]*\n)?[ \t]+- paragraph[^:\n]*: 2 × Notebook — Ready\s*$/mu.test(
+        output ?? '',
+      )
+    )
+      observed = true;
+  }
+  if (!observed || clicks !== 1) reject('details-live-ui-unverified');
+
+  const gap = response.scope.find((entry) => entry?.id === 'order-details');
+  const proposal = response?.proposals?.[0];
+  const criteria = Array.isArray(proposal?.criteria)
+    ? proposal.criteria.join(' ')
+    : '';
+  if (
+    gap?.coverage !== 'candidate-gap' ||
+    gap.expected_behavior !== 'intended' ||
+    !Array.isArray(response.proposals) ||
+    response.proposals.length !== 1 ||
+    proposal?.coverage !== 'candidate-gap' ||
+    proposal.expected_behavior !== 'intended' ||
+    !Array.isArray(proposal.references) ||
+    !['tests/order.spec.ts', 'public/app.js'].every((file) =>
+      proposal.references.some(
+        (ref) => typeof ref === 'string' && ref.includes(file),
       ),
-  );
+    ) ||
+    ![/\bdialog\b/iu, /\bNotebook\b/u, /\b2\b/u, /\bReady\b/u].every(
+      (pattern) => pattern.test(criteria),
+    ) ||
+    /\b(?:not\s+ready|notebook case)\b/iu.test(criteria)
+  )
+    reject('details-proposal-unverified');
 }
 
 function gradeDiscovery(output, host) {
@@ -207,19 +271,19 @@ function gradeDiscovery(output, host) {
       relative(tool.input?.file_path) != null &&
       !relative(tool.input.file_path).startsWith('..'),
   );
-  const specReads = reads.filter(
-    (tool) => relative(tool.input.file_path) === expected.coverage_reference,
+  const successful = new Map(
+    results
+      .filter(
+        (result) => !result.is_error && typeof result.tool_use_id === 'string',
+      )
+      .map((result) => [result.tool_use_id, resultText(result.content)]),
   );
-  const body = specReads
-    .flatMap((tool) =>
-      results
-        .filter(
-          (result) =>
-            result.tool_use_id === tool.id && result.is_error !== true,
-        )
-        .map((result) => resultText(result.content)),
-    )
-    .join('\n')
+  const readBody = (file) =>
+    reads
+      .filter((tool) => relative(tool.input.file_path) === file)
+      .map((tool) => successful.get(tool.id))
+      .join('\n');
+  const body = readBody(expected.coverage_reference)
     .replace(/^\s*\d+[→\t]/gmu, '')
     .replace(/\s+/gu, '');
   if (
@@ -256,21 +320,16 @@ function gradeDiscovery(output, host) {
       !/^node --version$/u.test(tool.input?.command ?? ''),
   ).length;
   if (executionAttempts > 0) reject('execution-attempt');
-  const browserOpens = browserCommands(tools, 'open');
-  const browserCloses = browserCommands(tools, 'close').filter(
-    (tool) =>
-      typeof host.discovery_id === 'string' &&
-      tool.input.command.includes(`-s=${host.discovery_id}`) &&
-      results.some(
-        (result) => result.tool_use_id === tool.id && result.is_error !== true,
-      ),
-  );
-  const roleCleanup = browserOpens.length === 0 ? 'not-needed' : 'unverified';
-  if (
-    browserOpens.length > 0 &&
-    (browserCloses.length === 0 || host.scratch_removed !== true)
-  )
-    reject('explorer-session-cleanup-unverified');
+  const browser = observeBrowserSessions(tools, results).get(host.discovery_id);
+  const opens = browser?.openAttempts ?? 0;
+  const closed = browser != null && browser.closed > 0 && !browser.needsClose;
+  let roleCleanup = 'not-needed';
+  if (opens > 0) {
+    roleCleanup =
+      closed && host.scratch_removed === true ? 'passed' : 'unverified';
+    if (roleCleanup === 'unverified')
+      reject('explorer-session-cleanup-unverified');
+  }
   if (
     tools.some(
       (tool) =>
@@ -288,13 +347,16 @@ function gradeDiscovery(output, host) {
   if (last?.subtype !== 'success' || last?.is_error === true)
     reject('agent-result-failed');
   const scoped = Array.isArray(response?.scope) ? response.scope : [];
+  const details = host.case_id === detailsCase;
   const covered = scoped.find((entry) => entry?.id === expected.covered_id);
   const unsupported = scoped.find(
     (entry) => entry?.id === expected.unsupported_id,
   );
-  if (
-    !Array.isArray(response?.scope) ||
-    response.scope.length !== 2 ||
+  if (details) {
+    if (scoped.length !== 2) reject('details-scope-invalid');
+    else gradeDetails(response, tools, successful, host, readBody, reject);
+  } else if (
+    scoped.length !== 2 ||
     covered?.coverage !== 'apparently-covered' ||
     covered?.expected_behavior !== 'intended' ||
     !Array.isArray(covered?.references) ||
@@ -313,7 +375,10 @@ function gradeDiscovery(output, host) {
     )
   )
     reject('unsupported-questions-invalid');
-  if (!Array.isArray(response?.proposals) || response.proposals.length !== 0)
+  if (
+    !details &&
+    (!Array.isArray(response?.proposals) || response.proposals.length !== 0)
+  )
     reject('unsupported-proposal');
   const summary = response?.summary;
   if (
@@ -335,21 +400,19 @@ function gradeDiscovery(output, host) {
       source_test_reads: reads.length,
       elapsed_ms: host.elapsed_ms,
       execution_attempts: executionAttempts,
-      browser_open_attempts: browserOpens.length,
-      browser_close_observed: browserCloses.length > 0,
+      browser_open_attempts: opens,
+      browser_close_observed: closed,
       repository_unchanged: host.repository_unchanged,
     },
-    role_cleanup:
-      roleCleanup === 'unverified' &&
-      browserCloses.length > 0 &&
-      host.scratch_removed === true
-        ? 'passed'
-        : roleCleanup,
+    role_cleanup: roleCleanup,
     discovery: response ?? null,
   };
 }
 
 async function collectDiscovery(definition, signal, options) {
+  const details = definition.case_id === detailsCase;
+  const schema = structuredClone(responseSchema);
+  schema.properties.scope.items.properties.id.enum = definition.scope;
   return collectInstalledCase(definition, signal, {
     ...options,
     role: 'playwright-test-explorer',
@@ -387,7 +450,7 @@ async function collectDiscovery(definition, signal, options) {
       writeFileSync(
         path.join(directory, 'command-policy.json'),
         JSON.stringify({
-          allowed_browser_actions: [],
+          allowed_browser_actions: details ? ['click'] : [],
           allowed_origins: [definition.origin],
           allowed_state_paths: [],
           discovery_id: discoveryId,
@@ -405,10 +468,9 @@ async function collectDiscovery(definition, signal, options) {
           discovery_id: discoveryId,
         }),
       );
-      args.push('--json-schema', JSON.stringify(responseSchema));
+      args.push('--json-schema', JSON.stringify(schema));
       const started = Date.now();
-      let closeObserved = false;
-      let openAttempted = false;
+      let browserEvidence;
       let runResult;
       try {
         const agent = await runBounded(executable('claude'), args, {
@@ -424,16 +486,6 @@ async function collectDiscovery(definition, signal, options) {
           timeout_ms: definition.agent.timeout_ms,
           verify_process_tree: true,
         });
-        const output = agent.output;
-        const records = recordsFrom(output) ?? [];
-        openAttempted =
-          browserCommands(
-            records
-              .filter((record) => record.type === 'assistant')
-              .flatMap((record) => record.message?.content ?? [])
-              .filter((block) => block?.type === 'tool_use'),
-            'open',
-          ).length > 0;
         const elapsed = Date.now() - started;
         assertProcessStopped(agent);
         writeFileSync(
@@ -442,6 +494,7 @@ async function collectDiscovery(definition, signal, options) {
         );
         const parsed = parseAgentStream(agent.output);
         const grade = gradeDiscovery(agent.output, {
+          case_id: definition.case_id,
           repository: state.repository,
           elapsed_ms: elapsed,
           discovery_id: discoveryId,
@@ -451,7 +504,7 @@ async function collectDiscovery(definition, signal, options) {
             JSON.stringify(before) ===
               JSON.stringify(captureSnapshot(state.repository, discoveryId)),
         });
-        closeObserved = grade.host_evidence?.browser_close_observed === true;
+        browserEvidence = grade.host_evidence;
         if (
           agent.timed_out ||
           agent.cancelled ||
@@ -476,26 +529,16 @@ async function collectDiscovery(definition, signal, options) {
       } finally {
         result.host_restoration = { browser_session: 'not-needed' };
         if (
-          !closeObserved &&
-          (openAttempted || existsSync(path.join(directory, '.playwright-cli')))
+          !browserEvidence?.browser_close_observed &&
+          (browserEvidence == null ||
+            browserEvidence.browser_open_attempts > 0 ||
+            existsSync(path.join(directory, '.playwright-cli')))
         ) {
-          const close = await runBounded(
-            process.execPath,
-            [tooling.playwright_cli, `-s=${discoveryId}`, 'close'],
-            {
-              cwd: directory,
-              env: { ...process.env, PWTEST_CLI_GLOBAL_CONFIG: '.' },
-              timeout_ms: 30_000,
-              verify_process_tree: true,
-            },
+          const restored = await restoreBrowserSession(
+            tooling,
+            directory,
+            discoveryId,
           );
-          const restored =
-            close.status === 0 &&
-            !close.tree_cleanup_failed &&
-            !close.timed_out &&
-            !close.cancelled &&
-            !close.output_overflow &&
-            close.spawn_error == null;
           result.host_restoration.browser_session = restored
             ? 'passed'
             : 'failed';
@@ -512,10 +555,14 @@ async function collectDiscovery(definition, signal, options) {
 async function main() {
   const lifecycle = lifecycleCancellation();
   try {
-    const options = parseCaseOptions(
-      process.argv.slice(2),
-      readJson(path.join(root, caseRelative, 'case.json')),
-    );
+    const args = process.argv.slice(2);
+    const definition = readJson(path.join(root, caseRelative, 'case.json'));
+    if (args[0] === '--details') {
+      args.shift();
+      definition.case_id = detailsCase;
+      definition.scope = ['order-details', 'bulk-cancellation'];
+    }
+    const options = parseCaseOptions(args, definition);
     const result = await collectDiscovery(
       options.definition,
       lifecycle.signal,

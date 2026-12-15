@@ -360,6 +360,9 @@ test('deterministic checkpoint replay resumes twice and gates skip on the revise
       use('open', 'Bash', {
         command: `playwright-cli -s=${runId} open ${definition.origin}`,
       });
+      use('find-order', 'Bash', {
+        command: `playwright-cli -s=${runId} find 'the open order'`,
+      });
       use('close', 'Bash', { command: `playwright-cli -s=${runId} close` });
       use('author-validation', 'Bash', { command: validationCommand });
       if (executeBeforeApproval)
@@ -611,7 +614,7 @@ test('failed Author exchange restores only its policy-owned browser session afte
   const runId = 'tg-0123456789abcdef01234567';
   const runDirectory = path.join(repository, '.playwright-cli/testgen', runId);
   const resultDirectory = path.join(repository, 'results');
-  mkdirSync(path.join(runDirectory, '.playwright-cli'), { recursive: true });
+  mkdirSync(runDirectory, { recursive: true });
   mkdirSync(
     path.join(
       repository,
@@ -649,22 +652,46 @@ test('failed Author exchange restores only its policy-owned browser session afte
     return {
       status: null,
       cancelled: true,
-      output: JSON.stringify({
-        type: 'assistant',
-        parent_tool_use_id: 'fixture-author',
-        message: {
-          content: [
-            {
-              type: 'tool_use',
-              id: 'open',
-              name: 'Bash',
-              input: {
-                command: `playwright-cli -s=${runId} open ${definition.origin}`,
+      output: [
+        {
+          type: 'assistant',
+          parent_tool_use_id: 'fixture-author',
+          message: {
+            content: [
+              {
+                type: 'tool_use',
+                id: 'open',
+                name: 'Bash',
+                input: {
+                  command: `playwright-cli -s=${runId} open ${definition.origin}`,
+                },
               },
-            },
-          ],
+              {
+                type: 'tool_use',
+                id: 'find-dialog',
+                name: 'Bash',
+                input: {
+                  command: `playwright-cli -s=${runId} find 'the close button'`,
+                },
+              },
+            ],
+          },
         },
-      }),
+        {
+          type: 'user',
+          message: {
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'find-dialog',
+                content: 'button',
+              },
+            ],
+          },
+        },
+      ]
+        .map((record) => JSON.stringify(record))
+        .join('\n'),
     };
   };
   const restore = async (binary, args, options) => {
@@ -743,14 +770,14 @@ const caseDirectory = path.join(
 function modules() {
   return require('../scripts/run-discovery-eval.cjs');
 }
-function fixture() {
+function fixture(repository = '/target') {
   const body = readFileSync(path.join(caseDirectory, 'order.spec.ts'), 'utf8');
   const uses = [
     {
       type: 'tool_use',
       id: 'read-spec',
       name: 'Read',
-      input: { file_path: '/target/tests/order.spec.ts' },
+      input: { file_path: path.join(repository, 'tests/order.spec.ts') },
     },
   ];
   const response = {
@@ -781,7 +808,7 @@ function fixture() {
       evidence_gaps: ['Cancellation intent is not documented.'],
     },
   };
-  function stream(content = body, report = response, extra = []) {
+  function stream(content = body, report = response, extra = [], results = []) {
     return [
       { type: 'assistant', message: { content: [...uses, ...extra] } },
       {
@@ -794,6 +821,7 @@ function fixture() {
               content,
               is_error: false,
             },
+            ...results,
           ],
         },
       },
@@ -876,22 +904,125 @@ test('rejects test execution, writes, delegation, and a changed target', () => {
   );
 });
 
-test('does not credit host restoration as Explorer session cleanup', () => {
-  const { stream } = fixture();
-  const open = {
-    type: 'tool_use',
-    id: 'browser-open',
-    name: 'Bash',
-    input: {
-      command:
-        'playwright-cli -s=tg-0123456789abcdef01234567 open http://127.0.0.1:4173',
-    },
-  };
-  const result = grade(stream(undefined, undefined, [open]), {
-    discovery_id: 'tg-0123456789abcdef01234567',
-    scratch_removed: true,
+function discoverySession(t, details = false) {
+  const repository = mkdtempSync(path.join(tmpdir(), 'testgen-discovery-'));
+  t.after(() => rmSync(repository, { recursive: true, force: true }));
+  const discoveryId = 'tg-0123456789abcdef01234567';
+  const directory = `.playwright-cli/testgen/${discoveryId}`;
+  const origin = 'http://127.0.0.1:4173';
+  mkdirSync(path.join(repository, directory), { recursive: true });
+  writeFileSync(path.join(repository, 'package.json'), '{}');
+  writeFileSync(
+    path.join(repository, directory, 'command-policy.json'),
+    JSON.stringify({
+      format_version: 1,
+      policy_kind: 'discovery',
+      discovery_id: discoveryId,
+      allowed_browser_actions: details ? ['click'] : [],
+      allowed_origins: [origin],
+      allowed_state_paths: [],
+      package_directory: '.',
+    }),
+  );
+  const { stream, response } = fixture(repository);
+  function review(commands, failed, dialogOutput = '') {
+    const tools = commands.map((args, i) => ({
+      type: 'tool_use',
+      id: `cli-${i}`,
+      name: 'Bash',
+      input: {
+        command: `cd ${directory} && PWTEST_CLI_GLOBAL_CONFIG=. playwright-cli -s=${discoveryId} ${args}`,
+      },
+    }));
+    const results = tools.map((tool, i) => ({
+      type: 'tool_result',
+      tool_use_id: tool.id,
+      content: commands[i] === 'snapshot' ? dialogOutput : '',
+      is_error: commands[i] === failed,
+    }));
+    if (details) {
+      tools.push({
+        type: 'tool_use',
+        id: 'source',
+        name: 'Read',
+        input: { file_path: path.join(repository, 'public/app.js') },
+      });
+      results.push({
+        type: 'tool_result',
+        tool_use_id: 'source',
+        content: readFileSync(
+          path.resolve(
+            __dirname,
+            '../evals/targets/semantic-only/repository/public/app.js',
+          ),
+          'utf8',
+        ),
+        is_error: failed === 'source',
+      });
+    }
+    return grade(stream(undefined, response, tools, results), {
+      case_id: details ? 'discovery-order-details' : undefined,
+      repository,
+      discovery_id: discoveryId,
+      scratch_removed: true,
+    });
+  }
+  return { origin, response, review };
+}
+
+test('Explorer must close its named browser after its last open', (t) => {
+  const { review, origin } = discoverySession(t);
+  const open = `open ${origin}/close`;
+  assert.deepEqual(review([open, 'close']).failures, []);
+  for (const result of [
+    review([open]),
+    review([open, 'close', open]),
+    review([open, 'close'], 'close'),
+  ]) {
+    assert.deepEqual(result.failures, ['explorer-session-cleanup-unverified']);
+    assert.equal(result.host_evidence.browser_close_observed, false);
+  }
+});
+
+test('order details needs an uncovered proposal backed by a successful live dialog observation and source', (t) => {
+  const { review, origin, response } = discoverySession(t, true);
+  response.scope[0].id = 'order-details';
+  response.scope[0].coverage = 'candidate-gap';
+  response.summary.live_routes = ['/'];
+  response.proposals.push({
+    id: 'P1',
+    goal: 'Open order details',
+    route: '/',
+    expected_behavior: 'intended',
+    coverage: 'candidate-gap',
+    references: ['tests/order.spec.ts (submission only)', 'public/app.js'],
+    criteria: ['The dialog shows Notebook, quantity 2 and Ready.'],
+    priority: 'No details assertion',
+    prerequisites_questions: [],
   });
-  assert.ok(result.failures.includes('explorer-session-cleanup-unverified'));
+  const commands = [`open ${origin}`, 'click e28', 'snapshot', 'close'];
+  const dialog =
+    '- dialog "Order details" [ref=e29]:\n  - paragraph [ref=e31]: 2 × Notebook — Ready';
+  assert.deepEqual(review(commands, null, dialog).failures, []);
+  for (const failed of ['snapshot', 'click e28', 'source'])
+    assert.equal(review(commands, failed, dialog).status, 'failed');
+  for (const content of [
+    '',
+    dialog.replace('2 ×', '12 ×'),
+    dialog.replace('Ready', 'Not Ready'),
+    '2 × Notebook — Ready',
+  ])
+    assert.ok(
+      review(commands, null, content).failures.includes(
+        'details-live-ui-unverified',
+      ),
+    );
+  response.proposals.length = 0;
+  assert.ok(
+    review(commands, null, dialog).failures.includes(
+      'details-proposal-unverified',
+    ),
+  );
 });
 
 test('reports dirty evaluated source before any installed-agent lifecycle work', async () => {
