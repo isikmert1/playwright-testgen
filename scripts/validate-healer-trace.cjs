@@ -25,19 +25,26 @@ function validateProductEvidence(value, criteria, errors) {
   }
   const fields = [
     'criterion_id',
-    'required_outcome',
     'observed_behavior',
     'contradiction',
     'expectation_drift_rejected',
   ];
   requireFields(value, fields, errors, 'product-behavior-evidence');
-  rejectUnknown(value, new Set(fields), errors, 'product-behavior-evidence');
+  rejectUnknown(
+    value,
+    new Set([...fields, 'required_outcome']),
+    errors,
+    'product-behavior-evidence',
+  );
   if (!isIdentifier(value.criterion_id))
     errors.push('trace-invalid-product-criterion');
   else {
     const retainedOutcome = criteria?.get(value.criterion_id);
     if (retainedOutcome == null) errors.push('trace-unknown-product-criterion');
-    else if (value.required_outcome !== retainedOutcome)
+    else if (
+      Object.hasOwn(value, 'required_outcome') &&
+      value.required_outcome !== retainedOutcome
+    )
       errors.push('trace-product-outcome-mismatch');
   }
   for (const field of fields.slice(1)) {

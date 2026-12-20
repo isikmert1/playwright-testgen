@@ -52,8 +52,8 @@ Before applying this bar, confirm the spec faithfully represents the criterion;
 otherwise use `intent-wrong`. Classify `product-behavior-wrong` only when the
 trace records all three:
 
-1. The criterion identifier and a bounded summary of its required outcome,
-   without storing the full source body.
+1. The criterion identifier from the validated Healer input. The ID resolves
+   to the approved outcome. Omit `required_outcome`.
 2. The observed behavior from current live or trace evidence, including enough
    evidence that the intended action ran from the expected precondition and was
    not blocked by environment or authentication.

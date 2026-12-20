@@ -172,10 +172,7 @@ function buildClaudeArguments(definition, prompt) {
 
 const MAX_TOOL_RESULT_BYTES = 256 * 1024;
 
-const HEALER_BOOTSTRAP_REFERENCES = new Set([
-  'cleanup-contract.md',
-  'healing-protocol.md',
-]);
+const HEALER_BOOTSTRAP_REFERENCES = new Set(['healer-input.json']);
 
 function toolResultText(content) {
   const values = Array.isArray(content) ? content : [content];

@@ -184,10 +184,11 @@ a repair or passing debug run it must end with a passing `confirmation-run`.
 `final_classification` is the last failed or blocked attempt's classification
 even when a later confirmation passes; it is `null` only when no attempt failed
 or blocked. For `product-behavior-wrong`, the classified attempt records a
-criterion ID and exact required outcome present in the validated Healer input
+criterion ID from the validated Healer input
 plus the bounded observed behavior, contradiction, and why `expectation-drift`
 does not apply. An owner-terminal classification ends the attempt list; never
-record a later run.
+record a later run. Read the required outcome from that input by criterion ID.
+Older traces may include `required_outcome` only if it matches exactly.
 
 `next_owner` is `coordinator` for a fixed pipeline run, because Coordinator must run the
 vacuity gate, and `human` for a fixed standalone run, which stops there;
