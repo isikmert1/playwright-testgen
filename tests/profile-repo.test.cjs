@@ -151,6 +151,30 @@ test('requires explicit package and config selection when either is ambiguous', 
   );
 });
 
+test('an explicit package keeps sibling paths out of its scan budget', () => {
+  const selectedPackage = 'apps/web[1]';
+  const helper = `${selectedPackage}/e2e/page-models/account-page.ts`;
+  fixture(
+    {
+      'apps/web1/package.json': '{}',
+      'apps/web1/src/other.ts': '',
+      [`${selectedPackage}/package.json`]: '{}',
+      [`${selectedPackage}/playwright.config.ts`]: 'export default {};',
+      [helper]: 'export class AccountPage {}',
+    },
+    (repository) => {
+      const { profileRepository } = require('../scripts/profile-repo.cjs');
+      const limits = { maxListedPaths: 3 };
+      const discovery = profileRepository({ repository, limits });
+      assert.equal(discovery.selection.status, 'unknown');
+      const report = profileRepository({ repository, selectedPackage, limits });
+      assert.equal(report.selection.status, 'selected');
+      assert.equal(report.scan.status, 'complete');
+      assert.deepEqual(report.facts.layout.helpers, [helper]);
+    },
+  );
+});
+
 test('supports an explicit configless selection without reading a config', () => {
   fixture(
     {
@@ -329,10 +353,11 @@ test('does not promote a test-only selector to a source convention', () => {
       'package.json': '{}',
       'src/page.tsx': '<button>Save</button>\n',
       'tests/page.spec.ts': 'page.locator(\'[data-test="save"]\');\n',
+      'e2e/page-models/page.ts': 'page.locator(\'[data-test="cancel"]\');\n',
     },
     (root) => {
       const report = run(root);
-      assert.equal(report.facts.test_id.counts['data-test'], 1);
+      assert.equal(report.facts.test_id.test_counts['data-test'], 2);
       assert.equal(report.facts.test_id.source_counts['data-test'], 0);
       assert.equal(report.facts.test_id.status, 'unknown');
       assert.equal(report.facts.test_id.attribute, null);
