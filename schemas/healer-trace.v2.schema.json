@@ -73,7 +73,6 @@
             "additionalProperties": false,
             "required": [
               "criterion_id",
-              "required_outcome",
               "observed_behavior",
               "contradiction",
               "expectation_drift_rejected"
@@ -84,6 +83,7 @@
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$"
               },
               "required_outcome": {
+                "description": "Omit in new traces. The approved criterion supplies the outcome. A supplied copy must match exactly.",
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 240

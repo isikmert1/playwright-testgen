@@ -28,7 +28,7 @@ const SCHEMAS = {
   trace: {
     filename: 'healer-trace.v2.schema.json',
     version: 'healer-trace.v2',
-    hash: 'c5bf12344a4415f2b37f65c7e10d8382668610d680847711b6bfad055f2469c2',
+    hash: 'ba314cba7b7a02bb7ef451680a034db7da0961a597b2b763e7d5a1433a54a550',
   },
   vacuity: {
     filename: 'vacuity-report.v1.schema.json',

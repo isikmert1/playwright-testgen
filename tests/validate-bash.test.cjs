@@ -642,14 +642,15 @@ test('denies command substitution in an otherwise valid CLI command', () => {
   });
 });
 
-test('preserves single-quoted substitution text as literal data', () => {
+test('allows single-quoted CLI values and locator patterns as literal data', () => {
   withTargetRepository(({ targetRepository }) => {
-    const result = runCliHook(
-      targetRepository,
-      `-s=${runId} fill e1 'literal $(not-executed)'`,
-    );
-
-    assert.equal(result.permissionDecision, 'allow');
+    for (const action of [
+      "fill e1 'literal $(not-executed)'",
+      String.raw`click 'getByRole("button", { name: /^Review order \d+$/ })'`,
+    ]) {
+      const result = runCliHook(targetRepository, `-s=${runId} ${action}`);
+      assert.equal(result.permissionDecision, 'allow', action);
+    }
   });
 });
 

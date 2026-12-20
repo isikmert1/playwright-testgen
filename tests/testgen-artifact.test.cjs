@@ -871,7 +871,7 @@ test('rejects repairs assigned to an owner-terminal failure', () => {
   });
 });
 
-test('rejects product evidence that changes the retained criterion outcome', () => {
+test('resolves product evidence by criterion ID and rejects conflicting copies', () => {
   withRepository((repository) => {
     const artifact = trace();
     const attempt = productFindingAttempt();
@@ -891,6 +891,17 @@ test('rejects product evidence that changes the retained criterion outcome', () 
 
     assert.equal(result.status, 1);
     assert.match(result.stderr, /product-outcome-mismatch/iu);
+
+    delete attempt.product_behavior_evidence.required_outcome;
+    writeArtifact(repository, 'healer-trace.json', artifact);
+    const compact = validate(repository, 'trace', artifactPath);
+    assert.equal(compact.status, 0, compact.stderr);
+
+    attempt.product_behavior_evidence.criterion_id = 'unknown';
+    writeArtifact(repository, 'healer-trace.json', artifact);
+    const unknown = validate(repository, 'trace', artifactPath);
+    assert.equal(unknown.status, 1);
+    assert.match(unknown.stderr, /unknown-product-criterion/iu);
   });
 });
 

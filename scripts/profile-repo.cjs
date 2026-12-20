@@ -143,12 +143,26 @@ function ownedFile(root, relative, statOptions) {
   return stat;
 }
 
-function listedPaths(root, limits, scan) {
+function listedPaths(root, limits, scan, selectedPackage) {
+  const scope = [];
+  if (selectedPackage != null && selectedPackage !== '.') {
+    if (safeRelative(selectedPackage) !== selectedPackage)
+      fail('package-selection-invalid');
+    scope.push(`:(literal)${selectedPackage}/`);
+  }
   let output;
   try {
     output = git(
       root,
-      ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--'],
+      [
+        'ls-files',
+        '--cached',
+        '--others',
+        '--exclude-standard',
+        '-z',
+        '--',
+        ...scope,
+      ],
       scan.deadline,
     );
   } catch {
@@ -451,7 +465,9 @@ function recordLayoutEvidence(layout, relative, isTest) {
   if (naming) layout.naming[naming] = (layout.naming[naming] ?? 0) + 1;
   if (isTest && layout.tests.length < 8) layout.tests.push(relative);
   if (
-    /(?:helpers?|page[-_]?objects?|support)(?:\/|\.)/iu.test(relative) &&
+    /(?:helpers?|page[-_]?(?:objects?|models?)|support)(?:\/|\.)/iu.test(
+      relative,
+    ) &&
     layout.helpers.length < 8
   )
     layout.helpers.push(relative);
@@ -578,7 +594,7 @@ function collectFacts(root, paths, record, config, packages, limits, scan) {
       /(?:^|\/)(?:tests?|__tests__)(?:\/|$)|(?:^|\/)cypress\/(?:e2e|tests?)\/|\.(?:spec|test|cy)\./iu.test(
         relative,
       );
-    const isTestCode = isTest || /(?:^|\/)cypress\//iu.test(relative);
+    const isTestCode = isTest || /(?:^|\/)(?:cypress|e2e)\//iu.test(relative);
     const text = readText(root, relative, limits, scan);
     if (text == null) continue;
     recordLayoutEvidence(facts.layout, relative, isTest);
@@ -670,7 +686,7 @@ function profileRepository({
     limits,
     deadline,
   };
-  const paths = listedPaths(root, limits, scan);
+  const paths = listedPaths(root, limits, scan, selectedPackage);
   const records = packagesIn(root, paths, limits, scan);
   const packagePaths = records.map((record) => record.path);
   const packages = packageCandidates(records);

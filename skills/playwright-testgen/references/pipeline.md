@@ -279,6 +279,16 @@ repository-state baseline.
 
 ### 3. Delegate Author
 
+If the scenario requires prepared data, prefer an existing project helper
+that recreates the starting state in a fresh test. When an approved project
+setup has already attached a disposable browser to this exact run's CLI
+session, confirm its owner, allowed origin and a non-sensitive, visible data
+marker. Pass those facts and the helper's calling convention to Author.
+The setup owner must release the browser and test data even if Author stops
+early. Never reuse a personal browser, grant upload or script access, or
+prepare the behavior the test must verify. If the state cannot be reached
+or recreated safely, report the missing prerequisite.
+
 Coordinator delegates the Author stage to
 `playwright-testgen:playwright-test-author` with the run ID, actual derived
 `scenario_ref`, original criteria, repository root, proposed spec path,
@@ -300,9 +310,13 @@ stops. Author never runs the spec.
 Coordinator validates `.playwright-cli/testgen/<run_id>/handoff.json` before
 reporting it, using the exact validator command in `artifact-contract.md`,
 in a standalone Bash call so another command cannot mask its exit status.
-Use a separate `Read` call to inspect the spec. Coordinator presents the candidate path, covered
-criteria, meaningful assertions, lint result, assumptions, and open
-questions.
+Read the spec and handoff separately. Check each required transition against
+the assertions and Author's reported observations. If Author stopped early,
+left a required interaction unverified, or the assertions would pass without
+the requested change, report the gap and withhold `run`. A valid artifact
+and successful test collection alone cannot establish coverage.
+Present the candidate path, covered criteria, meaningful assertions, lint
+result, assumptions, and open questions.
 
 ### 5. Obtain the execution decision
 
