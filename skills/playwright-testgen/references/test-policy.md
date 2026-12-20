@@ -15,6 +15,10 @@ win.
   its assertion fail. An action completing, or a container merely existing,
   is not evidence unless that is the required outcome. Assert an intentionally
   empty outcome directly; never rely on an empty-to-empty comparison.
+- For ordering, verify the order of distinct records before and after the
+  change, or check an explicit sort indicator when only one record is visible.
+  A click count or a single visible row cannot distinguish sort directions.
+  If the supplied data cannot show the change, request the missing precondition.
 - Exact business values need whole-value assertions such as `toHaveText`,
   `toHaveValue`, `toHaveCount`, or `getByText` with `exact: true`. Substring
   matches or unanchored regexes can accept the wrong quantity or status.

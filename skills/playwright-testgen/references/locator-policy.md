@@ -13,6 +13,23 @@ Before writing a locator into the spec:
 4. Verify that element is visible; for an interaction, also verify it is the
    intended actionable control.
 
+For Author's direct clicks, let Playwright check the locator during the intended
+action. After confirming the target in the current snapshot, pass the full
+locator chain as one quoted CLI argument, omitting `page.` and `.click()`:
+
+```sh
+click 'getByRole("button", { name: /^Review order \d+$/ })'
+```
+
+Use the normal run prefix. Check the successful CLI action and expected
+result. Keep its scope, name, pattern and options in the spec. A click by
+ref proves only the ref worked. If the expression is unsupported, ambiguous
+or misses, choose a supported locator in the same state or report a blocker.
+Never add or repeat a click for verification. For assertion-only targets,
+use read-only evidence in the expected state. Clicking an input to verify
+focus would create the state being tested. Existing page objects still
+require the live checks above.
+
 If count-one and visibility cannot be demonstrated, do not write the locator.
 `generate-locator` output is a candidate, not proof: verify the complete
 accessible text or name, uniqueness, visibility, and intended element against
@@ -39,28 +56,24 @@ Never skip a stronger verified rung because a weaker selector is shorter.
 
 ## Convention detection
 
-A profile-backed convention comes only from an actual repository `/setup`
-profile.
-Evaluation metadata and Coordinator's source guess are not profile input. Without a
-profile, Author uses the native `Grep` tool for up to four count-only scans,
-one exact attribute spelling per call: `data-testid`, `data-test`, `data-cy`,
-and `test-id`. Search only bounded application-source, test, and selected
-Playwright-config paths; exclude dependencies, generated output, documentation,
-and run scratch. Use an attribute boundary so `data-test` is not counted inside
-`data-testid`. Never use Bash, `git grep`, loops, pipes, or redirection, and do
-not open matches. These calls have a separate allowance from Author's grounding
-budget. Choose a convention only when the counts are conclusive. A bare custom
-attribute is eligible only when normal grounding already found an explicit
-Playwright `testIdAttribute`; do not spend another read to hunt for one. Record
-the convention or `none-found`.
+Only a validated `/setup` profile supplies a convention. Without one, Author
+can run up to four native `Grep` calls in parallel outside the grounding
+budget. Use `output_mode: count` on the same bounded application source for
+`data-testid`, `data-test`, `data-cy` and `test-id`. Match each exact attribute
+with a pattern like `(?:^|[^\w-])data-test\s*=`. This excludes `data-testid`
+without lookaround. Exclude tests, generated files, dependencies, docs and
+scratch. Never use shell searches or open the matches.
+
+Use only conclusive counts. An incomplete scan cannot establish a dominant
+convention. Use a custom attribute only if ordinary grounding already found
+its explicit Playwright `testIdAttribute`. Record the convention or `none-found`.
 
 When multiple conventions appear, keep the result ambiguous instead of picking
 a global winner. Use a test ID only when the selected feature scope and live DOM
 establish the exact attribute and one unique target; otherwise skip rung 3.
 Setup never rewrites or standardizes application attributes.
 
-No conclusive result is valid: skip rung 3 and continue to scoped CSS. Never
-invent a convention.
+If inconclusive, skip rung 3 and continue to scoped CSS.
 
 Adding a test-id to product source is allowed only when the repository already
 uses that convention, only within the feature under test, and Coordinator pre-approved
